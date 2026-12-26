@@ -23,6 +23,73 @@ ct_abort_smoke(LONG code)
 	(void)code;
 }
 
+/* Parse one command line and compare all arguments after argv[0]. */
+static LONG
+ct_args_are(STRPTR line, LONG argc, STRPTR a1, STRPTR a2, STRPTR a3)
+{
+	task_UserData *ud;
+	char **old_argv;
+	char *old_lin;
+	char **av;
+	short old_argc;
+	short old_len;
+	LONG ok;
+
+	ud = (task_UserData *)GetSTDIO();
+	old_argc = ud->_argc;
+	old_argv = ud->_argv;
+	old_lin = ud->_arg_lin;
+	old_len = ud->_arg_len;
+
+	cli_parse((APTR)ud, (LONG)strlen(line), line);
+	av = ud->_argv;
+	ok = (LONG)(av != (char **)NULL && (LONG)ud->_argc == argc);
+	if (ok && argc > 1L)
+		ok = (LONG)(strcmp(av[1], a1) == 0);
+	if (ok && argc > 2L)
+		ok = (LONG)(strcmp(av[2], a2) == 0);
+	if (ok && argc > 3L)
+		ok = (LONG)(strcmp(av[3], a3) == 0);
+	if (av != (char **)NULL && av != old_argv)
+		_fre((APTR)ud, (APTR)av);
+
+	ud->_argc = old_argc;
+	ud->_argv = old_argv;
+	ud->_arg_lin = old_lin;
+	ud->_arg_len = old_len;
+	return ok;
+}
+
+static void
+ct_crt_args(void)
+{
+	ct_check_true((STRPTR)"crt", (STRPTR)"args_plain",
+		(STRPTR)"cli_parse: one two three",
+		(STRPTR)"words must be split at blanks",
+		ct_args_are((STRPTR)"one two  three\n", 4L,
+			(STRPTR)"one", (STRPTR)"two", (STRPTR)"three"));
+	ct_check_true((STRPTR)"crt", (STRPTR)"args_quoted",
+		(STRPTR)"cli_parse: \"a b\" c",
+		(STRPTR)"a quoted argument must stay together, without its quotes",
+		ct_args_are((STRPTR)"\"a b\" c\n", 3L,
+			(STRPTR)"a b", (STRPTR)"c", (STRPTR)""));
+	ct_check_true((STRPTR)"crt", (STRPTR)"args_empty",
+		(STRPTR)"cli_parse: x \"\" y",
+		(STRPTR)"a pair of quotes must give an empty argument",
+		ct_args_are((STRPTR)"x \"\" y\n", 4L,
+			(STRPTR)"x", (STRPTR)"", (STRPTR)"y"));
+	ct_check_true((STRPTR)"crt", (STRPTR)"args_escape",
+		(STRPTR)"cli_parse: \"say *\"hi*\"\"",
+		(STRPTR)"*\" inside quotes must give a quote",
+		ct_args_are((STRPTR)"\"say *\"hi*\"\"\n", 2L,
+			(STRPTR)"say \"hi\"", (STRPTR)"", (STRPTR)""));
+	ct_check_true((STRPTR)"crt", (STRPTR)"args_none",
+		(STRPTR)"cli_parse of an empty line",
+		(STRPTR)"only argv[0] must remain",
+		ct_args_are((STRPTR)"\n", 1L, (STRPTR)"", (STRPTR)"",
+			(STRPTR)""));
+}
+
 void
 ct_suite_crt(void)
 {
@@ -62,10 +129,18 @@ ct_suite_crt(void)
 		(STRPTR)"stderr != stdout",
 		(STRPTR)"stderr must be a distinct FILE* from stdout",
 		stderr != stdout);
-	ct_check_true((STRPTR)"crt", (STRPTR)"stderr_shares_fd",
-		(STRPTR)"fileno(stderr) == fileno(stdout)",
-		(STRPTR)"shared BPTR uses one FileDesc (refcount) behind two FILE*",
-		fileno(stderr) == fileno(stdout));
+	ct_check_long((STRPTR)"crt", (STRPTR)"stdin_fd",
+		(STRPTR)"fileno(stdin)",
+		(STRPTR)"standard input must be descriptor 0",
+		0L, (LONG)fileno(stdin));
+	ct_check_long((STRPTR)"crt", (STRPTR)"stdout_fd",
+		(STRPTR)"fileno(stdout)",
+		(STRPTR)"standard output must be descriptor 1",
+		1L, (LONG)fileno(stdout));
+	ct_check_long((STRPTR)"crt", (STRPTR)"stderr_fd",
+		(STRPTR)"fileno(stderr)",
+		(STRPTR)"standard error must be descriptor 2",
+		2L, (LONG)fileno(stderr));
 
 	ud = GetSTDIO();
 	ct_check_ptr_nonnull((STRPTR)"crt", (STRPTR)"GetSTDIO",
@@ -171,4 +246,6 @@ ct_suite_crt(void)
 		(STRPTR)"GetSTDIO()",
 		(STRPTR)"GetSTDIO must return the same task_UserData block across calls",
 		ud, ud2);
+
+	ct_crt_args();
 }

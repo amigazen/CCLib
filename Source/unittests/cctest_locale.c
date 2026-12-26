@@ -13,6 +13,7 @@
 
 /* Category constants match <locale.h>; avoid including it beside pragmas. */
 #define CT_LC_ALL  0
+#define CT_LC_COLLATE 1
 #define CT_LC_TIME 5
 
 struct ct_lconv {
@@ -35,6 +36,53 @@ struct ct_lconv {
 	char p_sign_posn;
 	char n_sign_posn;
 };
+
+/* Prefixes, case, Latin-1 accents and the bytes strxfrm uses itself. */
+static char *ct_coll_words[] = {
+	"", "a", "A", "ab", "aB", "Ab", "abc", "b", "pere", "p\350re",
+	"p\350r", "Pere", "teSt", "test", "tess", "a\001", "a\002",
+	"a\001a", "a a", "Z", "\344", "zz", "10", "9"
+};
+#define CT_NCOLL ((LONG)(sizeof(ct_coll_words) / sizeof(ct_coll_words[0])))
+
+static LONG
+ct_sign(LONG n)
+{
+	return n < 0L ? -1L : (n > 0L ? 1L : 0L);
+}
+
+/* strcmp() of two strxfrm() results must agree with strcoll(), always. */
+static void
+ct_check_collate(STRPTR name)
+{
+	char x1[64];
+	char x2[64];
+	LONG i;
+	LONG j;
+	LONG bad;
+	ULONG n;
+
+	bad = 0L;
+	for (i = 0L; i < CT_NCOLL; i++)
+	{
+		n = strxfrm(x1, (STRPTR)ct_coll_words[i], (ULONG)sizeof(x1));
+		if (n != (ULONG)strlen(x1)
+		    || n != strxfrm((STRPTR)NULL, (STRPTR)ct_coll_words[i], 0UL))
+			bad++;
+		for (j = 0L; j < CT_NCOLL; j++)
+		{
+			(void)strxfrm(x2, (STRPTR)ct_coll_words[j],
+				(ULONG)sizeof(x2));
+			if (ct_sign((LONG)strcmp(x1, x2)) != ct_sign((LONG)strcoll(
+			    (STRPTR)ct_coll_words[i], (STRPTR)ct_coll_words[j])))
+				bad++;
+		}
+	}
+	ct_check_long((STRPTR)"locale", name,
+		(STRPTR)"sign of strcmp(strxfrm(a), strxfrm(b)) and strcoll(a, b)",
+		(STRPTR)"both must give the same order for every pair of words",
+		0L, bad);
+}
 
 void
 ct_suite_locale(void)
@@ -98,6 +146,33 @@ ct_suite_locale(void)
 		(STRPTR)"\"C\" strxfrm must copy the source",
 		(STRPTR)"hi",
 		buf);
+
+	n = strxfrm(buf, (STRPTR)"abcdef", 4UL);
+	ct_check_true((STRPTR)"locale", (STRPTR)"strxfrm_cut",
+		(STRPTR)"strxfrm(\"abcdef\", 4)",
+		(STRPTR)"strxfrm must end a cut result with a NUL and return the full length",
+		n == 6UL && strcmp(buf, (STRPTR)"abc") == 0);
+
+	ct_check_collate((STRPTR)"collate_C");
+
+	/* The order of the system locale, if there is one. */
+	name = setlocale(CT_LC_COLLATE, (STRPTR)"");
+	if (name != (STRPTR)NULL)
+	{
+		ct_check_collate((STRPTR)"collate_system");
+		ct_check_true((STRPTR)"locale", (STRPTR)"collate_case",
+			(STRPTR)"strcoll(\"a\", \"B\") in the system locale",
+			(STRPTR)"letters must sort before their case is looked at",
+			strcoll((STRPTR)"a", (STRPTR)"B") < 0
+			&& strcoll((STRPTR)"A", (STRPTR)"b") < 0);
+		n = strxfrm(buf, (STRPTR)"abcdef", 4UL);
+		ct_check_true((STRPTR)"locale", (STRPTR)"strxfrm_cut_system",
+			(STRPTR)"strxfrm(\"abcdef\", 4) in the system locale",
+			(STRPTR)"a cut result must have 3 characters, the return value the full length",
+			n == strxfrm((STRPTR)NULL, (STRPTR)"abcdef", 0UL)
+			&& n >= 6UL && strlen(buf) == 3);
+		(void)setlocale(CT_LC_ALL, (STRPTR)"C");
+	}
 
 	/*
 	 * Optional system locale: setlocale("", ...) opens the prefs locale.

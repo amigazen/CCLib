@@ -12,6 +12,7 @@
 
 #include <exec/types.h>
 #include <exec/libraries.h>
+#include <exec/memory.h>
 #include <dos/dos.h>
 #include <utility/date.h>
 #include <utility/hooks.h>
@@ -159,11 +160,37 @@ cc_locale_name_is_C(STRPTR name)
 static LONG
 cc_ensure_locale_lib(void)
 {
+	struct Library *lib;
+
 	if (LocaleBase != (struct LocaleBase *)NULL)
 		return 1;
-	LocaleBase = (struct LocaleBase *)OpenLibrary(
-		(STRPTR)"locale.library", 38L);
-	return LocaleBase != (struct LocaleBase *)NULL;
+	/* OpenLibrary may wait for the disk, so two programs can both get
+	 * here.  The first one publishes the base; the other closes its own.
+	 */
+	lib = OpenLibrary((STRPTR)"locale.library", 38L);
+	if (lib == (struct Library *)NULL)
+		return 0;
+	Forbid();
+	if (LocaleBase == (struct LocaleBase *)NULL)
+	{
+		LocaleBase = (struct LocaleBase *)lib;
+		lib = (struct Library *)NULL;
+	}
+	Permit();
+	if (lib != (struct Library *)NULL)
+		CloseLibrary(lib);
+	return 1;
+}
+
+/* Library expunge: every session, and so every Locale, is gone. */
+void
+cc_locale_close_lib(void)
+{
+	if (LocaleBase != (struct LocaleBase *)NULL)
+	{
+		CloseLibrary((struct Library *)LocaleBase);
+		LocaleBase = (struct LocaleBase *)NULL;
+	}
 }
 
 void
@@ -336,18 +363,37 @@ cc_str_ncasecmp(cc_task_UserData *ud, STRPTR s1, STRPTR s2, LONG n)
 	return 0L;
 }
 
+/* The Locale that sets the sorting order, or NULL for the "C" locale. */
+static struct Locale *
+cc_collate_locale(cc_task_UserData *ud)
+{
+	if (ud == (cc_task_UserData *)NULL
+	    || (ud->lc_mask & CC_LC_COLLATE) == 0UL
+	    || LocaleBase == (struct LocaleBase *)NULL)
+		return (struct Locale *)NULL;
+	return (struct Locale *)ud->locale;
+}
+
+/*
+ * The locale decides first, by SC_COLLATE1, which ignores case and accents.
+ * Strings that are equal by that are ordered by their bytes.
+ *
+ * SC_COLLATE2 would break such ties itself, but strxfrm() has to give the
+ * same order and could not: StrConvert(SC_COLLATE2) appends its second level
+ * without a separator, so that "a" (Aa) sorts after "ab" (ABab).
+ */
 LONG
 cc_strcoll(cc_task_UserData *ud, STRPTR s1, STRPTR s2)
 {
 	struct Locale *loc;
+	LONG rc;
 
-	if (ud != (cc_task_UserData *)NULL
-	    && (ud->lc_mask & CC_LC_COLLATE) != 0UL
-	    && ud->locale != (APTR)NULL
-	    && LocaleBase != (struct LocaleBase *)NULL)
+	loc = cc_collate_locale(ud);
+	if (loc != (struct Locale *)NULL)
 	{
-		loc = (struct Locale *)ud->locale;
-		return StrnCmp(loc, s1, s2, -1L, SC_COLLATE2);
+		rc = StrnCmp(loc, s1, s2, -1L, SC_COLLATE1);
+		if (rc != 0L)
+			return rc;
 	}
 
 	if (s1 == s2)
@@ -543,7 +589,6 @@ STRPTR __ASM__ __SAVE_DS__ setlocale(
 	struct Locale *old;
 	STRPTR open_name;
 	LONG i;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -621,7 +666,6 @@ APTR __ASM__ __SAVE_DS__ localeconv(void)
 {
 	cc_task_UserData *ud;
 	struct Locale *loc;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud != (cc_task_UserData *)NULL
@@ -641,53 +685,105 @@ LONG __ASM__ __SAVE_DS__ strcoll(
 	__REG__(a0, STRPTR s1),
 	__REG__(a1, STRPTR s2))
 {
-	cc_check_break();
 	if (!cc_str_arg(s1) || !cc_str_arg(s2))
 		return 0L;
 	return cc_strcoll(cc_get_ud(), s1, s2);
 }
 
+/*
+ * SC_COLLATE1 key of src in a buffer from AllocMem, *size bytes long; NULL
+ * if there is no memory.  StrConvert does not say that it cut the key off,
+ * only how much it stored, so a buffer that came back full is doubled.
+ */
+static STRPTR
+cc_collate_key(struct Locale *loc, STRPTR src, ULONG len, ULONG *size)
+{
+	STRPTR buf;
+	ULONG n;
+
+	n = len + 16UL;
+	for (;;)
+	{
+		buf = (STRPTR)AllocMem(n, MEMF_CLEAR);
+		if (buf == (STRPTR)NULL)
+			return (STRPTR)NULL;
+		if (StrConvert(loc, src, (APTR)buf, n, SC_COLLATE1) + 1UL < n)
+		{
+			*size = n;
+			return buf;
+		}
+		FreeMem((APTR)buf, n);
+		if (n >= 0x40000000UL)
+			return (STRPTR)NULL;
+		n = n * 2UL;
+	}
+}
+
+/* Store ch if it fits before the NUL; count it in any case. */
+static void
+cc_xfrm_putc(STRPTR dest, ULONG n, ULONG *pos, UBYTE ch)
+{
+	if (*pos + 1UL < n)
+		dest[*pos] = (char)ch;
+	(*pos)++;
+}
+
+/*
+ * "C": a copy.  Else the key of the locale, a byte 1, and src itself, which
+ * strcmp() compares in the same two steps as cc_strcoll().  The byte 1 must
+ * sort below everything in the key, so there 1 and 2 are written as 2 1 and
+ * 2 2.
+ */
 ULONG __ASM__ __SAVE_DS__ strxfrm(
 	__REG__(a0, STRPTR dest),
 	__REG__(a1, STRPTR src),
 	__REG__(d0, ULONG n))
 {
+	struct Locale *loc;
+	STRPTR key;
+	ULONG size;
 	ULONG len;
+	ULONG pos;
 	ULONG i;
+	UBYTE ch;
 
-	/*
-
-	 * Wave 3 may use StrConvert.  Until then "C" transform == copy;
-	 * with a collate locale we still copy (byte identity is safe).
-	 */
-	cc_check_break();
 	if (!cc_str_arg(src) || (n > 0UL && dest != (STRPTR)NULL
 	    && !cc_buf_mapped((APTR)dest, n)))
 		return 0UL;
+	if (dest == (STRPTR)NULL)
+		n = 0UL;
+
 	len = 0UL;
-	if (src != (STRPTR)NULL)
+	while (src[len] != '\0')
+		len++;
+
+	pos = 0UL;
+	loc = cc_collate_locale(cc_get_ud());
+	if (loc != (struct Locale *)NULL)
 	{
-		while (src[len] != '\0')
-			len++;
+		size = 0UL;
+		key = cc_collate_key(loc, src, len, &size);
+		if (key == (STRPTR)NULL)
+			cc_set_errno(CC_ENOMEM);	/* leaves a plain copy */
+		else
+		{
+			for (i = 0UL; key[i] != '\0'; i++)
+			{
+				ch = (UBYTE)key[i];
+				if (ch <= 2)
+					cc_xfrm_putc(dest, n, &pos, (UBYTE)2);
+				cc_xfrm_putc(dest, n, &pos, ch);
+			}
+			cc_xfrm_putc(dest, n, &pos, (UBYTE)1);
+			FreeMem((APTR)key, size);
+		}
 	}
 
-	if (n == 0UL || dest == (STRPTR)NULL)
-		return len;
-
-	if (src == (STRPTR)NULL)
-	{
-		dest[0] = '\0';
-		return 0UL;
-	}
-
-	i = 0UL;
-	while (i + 1UL < n && src[i] != '\0')
-	{
-		dest[i] = src[i];
-		i++;
-	}
-	dest[i] = '\0';
-	return len;
+	for (i = 0UL; i < len; i++)
+		cc_xfrm_putc(dest, n, &pos, (UBYTE)src[i]);
+	if (n > 0UL)
+		dest[pos < n ? pos : n - 1UL] = '\0';
+	return pos;
 }
 
 /* ---- Wave 2-3: FormatDate-backed strftime --------------------------- */

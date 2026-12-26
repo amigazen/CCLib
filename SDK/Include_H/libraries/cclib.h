@@ -214,7 +214,7 @@ typedef struct
 	_list StreamFiles;
 	FILE **stdout, **stdin, **stderr;
 	void *scnfp;
-	int *errno;
+	int *errno_p; /* was errno, which <errno.h> makes a macro */
 	ABORT_FUNC abort_func;
 	void *wbmsg;
 	short _argc, _arg_len;

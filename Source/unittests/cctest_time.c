@@ -195,6 +195,31 @@ ct_suite_time(void)
 			(STRPTR)"strptime %%d 03 must set tm_mday to 3",
 			3, (LONG)parsed.tm_mday);
 
+		end = strptime((STRPTR)"Wednesday, January 17",
+			(STRPTR)"%A, %B %d", (APTR)&parsed);
+		ct_check_true((STRPTR)"time", (STRPTR)"strptime_full_names",
+			(STRPTR)"strptime \"Wednesday, January 17\"",
+			(STRPTR)"full names must be read to their end",
+			end != (STRPTR)NULL && *end == '\0'
+			&& parsed.tm_wday == 3 && parsed.tm_mon == 0
+			&& parsed.tm_mday == 17);
+		end = strptime((STRPTR)"sun DEC 9",
+			(STRPTR)"%A %B %d", (APTR)&parsed);
+		ct_check_true((STRPTR)"time", (STRPTR)"strptime_short_names",
+			(STRPTR)"strptime \"sun DEC 9\"",
+			(STRPTR)"%%A and %%B must take abbreviations in either case",
+			end != (STRPTR)NULL && *end == '\0'
+			&& parsed.tm_wday == 0 && parsed.tm_mon == 11
+			&& parsed.tm_mday == 9);
+		end = strptime((STRPTR)"Monday May 1",
+			(STRPTR)"%a %b %d", (APTR)&parsed);
+		ct_check_true((STRPTR)"time", (STRPTR)"strptime_names_ab",
+			(STRPTR)"strptime \"Monday May 1\" with %%a %%b",
+			(STRPTR)"%%a and %%b must take full names as well",
+			end != (STRPTR)NULL && *end == '\0'
+			&& parsed.tm_wday == 1 && parsed.tm_mon == 4
+			&& parsed.tm_mday == 1);
+
 		/*
 		 * Timed sleep: usleep(200000) ~= 0.2s.  Wall budget well under 2s.
 		 * Measure with lowlevel.library/ElapsedTime (16.16 fixed seconds).

@@ -26,6 +26,8 @@ struct Library *CCLibBase;
 struct ExecBase *SysBase;
 struct DosLibrary *DOSBase;
 struct Library *UtilityBase;
+struct ExpansionBase *ExpansionBase;
+extern struct Library *IconBase; /* support.c */
 APTR SegList;
 
 struct InitTable {
@@ -316,6 +318,10 @@ __ASM__ __SAVE_DS__ LibInit(
 	if (UtilityBase == NULL)
 		UtilityBase = OpenLibrary("utility.library", 0);
 
+	/* Optional: only widens the readable-address check (cc_util.c). */
+	ExpansionBase = (struct ExpansionBase *)
+		OpenLibrary("expansion.library", 0);
+
 	if (DOSBase != NULL && UtilityBase != NULL)
 	{
 		lib->lib_Node.ln_Type = NT_LIBRARY;
@@ -379,6 +385,18 @@ __ASM__ __SAVE_DS__ LibExpunge(__REG__(a6, struct Library *lib))
 static VOID
 FreeLib(struct Library *lib)
 {
+	/* Opened on demand by wb_parse and setlocale, kept until now. */
+	cc_locale_close_lib();
+	if (IconBase != NULL)
+	{
+		CloseLibrary(IconBase);
+		IconBase = NULL;
+	}
+	if (ExpansionBase != NULL)
+	{
+		CloseLibrary((struct Library *)ExpansionBase);
+		ExpansionBase = NULL;
+	}
 	if (UtilityBase != NULL)
 	{
 		CloseLibrary(UtilityBase);

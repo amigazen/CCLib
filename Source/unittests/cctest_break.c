@@ -22,7 +22,7 @@ ct_suite_break(void)
 	LONG hits;
 
 	ct_suite_begin((STRPTR)"break",
-		(STRPTR)"CheckBreak / SignalBreak (CC_BREAK_MASK)");
+		(STRPTR)"CheckBreak / SignalBreak (Ctrl-C ends, D/E/F do not)");
 
 	/* Ensure no leftover break bits before soft-poll tests. */
 	SetSignal(0L, SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D |
@@ -39,27 +39,27 @@ ct_suite_break(void)
 	 * must report them and leave them set (no abort_func).
 	 */
 	ClearAbortFunc();
-	SignalBreak(SIGBREAKF_CTRL_D);
-	got = SetSignal(0L, 0L) & SIGBREAKF_CTRL_D;
+	SignalBreak(SIGBREAKF_CTRL_C);
+	got = SetSignal(0L, 0L) & SIGBREAKF_CTRL_C;
 	ct_check_true((STRPTR)"break", (STRPTR)"SignalBreak_sets",
-		(STRPTR)"SignalBreak(CTRL_D)",
+		(STRPTR)"SignalBreak(CTRL_C)",
 		(STRPTR)"SignalBreak must assert the requested break bit",
 		got != 0UL);
 
 	pending = CheckBreak();
 	ct_check_ulong((STRPTR)"break", (STRPTR)"CheckBreak_soft",
-		(STRPTR)"CheckBreak() with CTRL_D, abort disarmed",
+		(STRPTR)"CheckBreak() with CTRL_C, abort disarmed",
 		(STRPTR)"Disarmed CheckBreak returns pending bits",
-		(ULONG)SIGBREAKF_CTRL_D, pending);
+		(ULONG)SIGBREAKF_CTRL_C, pending);
 
-	got = SetSignal(0L, 0L) & SIGBREAKF_CTRL_D;
+	got = SetSignal(0L, 0L) & SIGBREAKF_CTRL_C;
 	ct_check_true((STRPTR)"break", (STRPTR)"CheckBreak_soft_keeps",
-		(STRPTR)"CTRL_D still set after soft CheckBreak",
+		(STRPTR)"CTRL_C still set after soft CheckBreak",
 		(STRPTR)"Disarmed CheckBreak must not clear break bits",
 		got != 0UL);
 
 	/* Consume leftover soft bits before arming the panic hook. */
-	SetSignal(0L, SIGBREAKF_CTRL_D);
+	SetSignal(0L, SIGBREAKF_CTRL_C);
 
 	/*
 	 * Armed path: returning panic hook.  CheckBreak clears bits and
@@ -83,6 +83,23 @@ ct_suite_break(void)
 		(STRPTR)"CTRL_C clear after armed CheckBreak",
 		(STRPTR)"Armed CheckBreak must clear the consumed break bits",
 		got == 0UL);
+
+	/* Ctrl-D, E and F belong to the application. */
+	hits = ct_panic_hits;
+	SignalBreak(SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F);
+	pending = CheckBreak();
+	got = SetSignal(0L, SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E |
+		SIGBREAKF_CTRL_F);
+	ct_check_true((STRPTR)"break", (STRPTR)"CheckBreak_def_ignored",
+		(STRPTR)"CheckBreak() with CTRL_D/E/F, abort armed",
+		(STRPTR)"only Ctrl-C may call the hook",
+		pending == 0UL && ct_panic_hits == hits);
+	ct_check_true((STRPTR)"break", (STRPTR)"CheckBreak_def_pending",
+		(STRPTR)"CTRL_D/E/F after CheckBreak",
+		(STRPTR)"the signals must be left for the application",
+		(got & (SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E |
+			SIGBREAKF_CTRL_F)) == (SIGBREAKF_CTRL_D |
+			SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F));
 
 	/* Mask clipping: bits outside C..F must not be asserted. */
 	SignalBreak(1UL); /* SIGBREAKB_CTRL_C is bit 12; bit 0 is unused here */

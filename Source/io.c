@@ -5,8 +5,13 @@
 /*
  * io.c - low-level file I/O for cclib.library
  *
- * open()/close() cheat by returning a FileDesc pointer in a LONG.
- * Descriptors are tracked on ud->OpenFiles via add_head/remv_node.
+ * A descriptor is a slot number plus a generation count (cc_internal.h).
+ * The table and the FileDesc objects belong to the program, so threads
+ * share descriptors.  A FileDesc is pinned while dos.library works on it:
+ * close() from another thread retires the descriptor at once, and the last
+ * user out closes the file.
+ *
+ * errno comes from IoErr(), which is read before any other dos call.
  */
 
 #include <exec/types.h>
@@ -40,31 +45,410 @@ static LONG cc_datestamp_secs(struct DateStamp *ds)
 	return secs;
 }
 
-/* Map CC_O_* flags to a dos.library Open() mode */
+/*
+ * Map CC_O_* flags to a dos.library Open() mode.  Only O_CREAT may create:
+ * MODE_READWRITE makes a missing file, so plain O_RDWR ("r+") must use
+ * MODE_OLDFILE, which is read/write as well.
+ */
 static LONG cc_open_dosmode(ULONG flags)
 {
-	LONG dosmode;
-
 	if (flags & CC_O_TRUNC)
+		return MODE_NEWFILE;
+	if (flags & CC_O_CREAT)
+		return MODE_READWRITE; /* keeps existing contents */
+	return MODE_OLDFILE;
+}
+
+/* ---- descriptor table ---------------------------------------------- */
+
+cc_FileDesc *
+cc_fd_new(cc_task_UserData *root, BPTR fh, short mode)
+{
+	cc_FileDesc *desc;
+
+	desc = (cc_FileDesc *)add_head((APTR)&root->OpenFiles,
+		(LONG)sizeof(cc_FileDesc));
+	if (desc == (cc_FileDesc *)NULL)
+		return desc;
+	desc->fh = fh;
+	desc->mode = mode;
+	desc->refs = 0;
+	desc->pins = 0;
+	InitSemaphore(&desc->io_lock);
+	desc->magic = CC_FD_MAGIC;
+	return desc;
+}
+
+LONG
+cc_fd_bind(cc_task_UserData *root, cc_FileDesc *desc, LONG want)
+{
+	cc_FdSlot *slot;
+	LONG i;
+
+	i = want;
+	if (i < 0L || root->tab->slot[i].desc != (cc_FileDesc *)NULL)
 	{
-		dosmode = MODE_NEWFILE;
+		i = CC_FD_FIRST_FREE;
+		while (i < CC_MAX_OPEN_FILES
+		    && root->tab->slot[i].desc != (cc_FileDesc *)NULL)
+			i++;
+		if (i >= CC_MAX_OPEN_FILES)
+			return -1L;
 	}
-	else if (flags & CC_O_CREAT)
+	slot = &root->tab->slot[i];
+	slot->desc = desc;
+	desc->refs++;
+	return (LONG)((slot->gen << 8) | (ULONG)i);
+}
+
+/* Lock held.  Slot of a valid descriptor, or NULL. */
+static cc_FdSlot *
+cc_fd_slot(cc_task_UserData *root, LONG fd)
+{
+	cc_FdSlot *slot;
+
+	if (fd < 0L)
+		return (cc_FdSlot *)NULL;
+	slot = &root->tab->slot[CC_FD_SLOT(fd)];
+	if (slot->desc == (cc_FileDesc *)NULL || slot->gen != CC_FD_GEN(fd))
+		return (cc_FdSlot *)NULL;
+	return slot;
+}
+
+/* No lock held.  Report a descriptor that did not resolve. */
+static void
+cc_fd_bad(cc_task_UserData *ud, LONG fd, LONG quiet)
+{
+	cc_set_errno(CC_EBADF);
+	/*
+	 * -1 is what a failed open() returned.  0..2 are legal numbers in any
+	 * program, also in one that Workbench started without a console.
+	 */
+	if (fd == -1L || (fd >= 0L && fd < CC_FD_FIRST_FREE))
+		return;
+	if (quiet)
+		ud->late_panic = 1;
+	else
+		cc_panic(20L);
+}
+
+/*
+ * Lock held.  If nobody names or uses desc any more, take it off the list
+ * and return true: the caller must cc_fd_destroy() it after unlocking.
+ */
+static LONG
+cc_fd_retire(cc_task_UserData *root, cc_FileDesc *desc)
+{
+	if (desc->refs != 0 || desc->pins != 0)
+		return 0L;
+	desc->magic = CC_FD_POISON;
+	(void)r_node((APTR)&root->OpenFiles,
+		(APTR)(((cc_node *)desc) - 1), (APTR)NULL);
+	return 1L;
+}
+
+/* No lock held: Close() can wait for a disk. */
+static void
+cc_fd_destroy(cc_FileDesc *desc)
+{
+	ULONG *hp;
+
+	/* Stdio handles that wrap Input()/Output()/ErrorOutput must not Close */
+	if ((desc->mode & (short)CC_O_STDIO) == 0 && desc->fh != (BPTR)NULL)
+		Close(desc->fh);
+	desc->fh = (BPTR)NULL;
+	/* add_head layout: [ULONG size][cc_node][FileDesc] */
+	hp = ((ULONG *)(((cc_node *)desc) - 1)) - 1;
+	FreeMem(hp, *hp);
+}
+
+cc_FileDesc *
+cc_fd_enter(cc_task_UserData *ud, LONG fd, LONG quiet)
+{
+	cc_FdSlot *slot;
+	cc_FileDesc *desc;
+
+	if (ud == (cc_task_UserData *)NULL)
+		return (cc_FileDesc *)NULL;
+	desc = (cc_FileDesc *)NULL;
+	cc_lock(ud);
+	slot = cc_fd_slot(ud->root, fd);
+	if (slot != (cc_FdSlot *)NULL)
 	{
-		/* Create if missing; keep existing contents unless O_TRUNC */
-		dosmode = MODE_READWRITE;
+		desc = slot->desc;
+		desc->pins++;
 	}
-	else if (flags & CC_O_RDWR)
+	cc_unlock(ud);
+	if (desc == (cc_FileDesc *)NULL)
+		cc_fd_bad(ud, fd, quiet);
+	return desc;
+}
+
+void
+cc_fd_leave(cc_task_UserData *ud, cc_FileDesc *desc)
+{
+	LONG dead;
+
+	cc_lock(ud);
+	desc->pins--;
+	dead = cc_fd_retire(ud->root, desc);
+	cc_unlock(ud);
+	if (dead)
+		cc_fd_destroy(desc);
+}
+
+/* ---- bodies shared with stdio.c ------------------------------------ */
+
+LONG
+cc_open_fd(cc_task_UserData *ud, STRPTR name, ULONG flags, LONG want)
+{
+	cc_FileDesc *desc;
+	BPTR fh;
+	BPTR lock;
+	LONG err;
+	LONG fd;
+
+	/* O_EXCL with O_CREAT: fail if the object already exists */
+	if ((flags & CC_O_CREAT) && (flags & CC_O_EXCL))
 	{
-		dosmode = MODE_READWRITE;
+		lock = Lock(name, ACCESS_READ);
+		if (lock != (BPTR)NULL)
+			UnLock(lock);
+		if (lock != (BPTR)NULL || IoErr() == ERROR_OBJECT_IN_USE)
+		{
+			cc_set_errno(CC_EEXIST);
+			return -1L;
+		}
 	}
+	else if ((flags & CC_O_TRUNC) && !(flags & CC_O_CREAT))
+	{
+		/* MODE_NEWFILE would create it. */
+		lock = Lock(name, ACCESS_READ);
+		if (lock == (BPTR)NULL)
+		{
+			cc_fail_io(IoErr());
+			return -1L;
+		}
+		UnLock(lock);
+	}
+
+	fh = Open(name, cc_open_dosmode(flags));
+	if (fh == (BPTR)NULL)
+	{
+		cc_fail_io(IoErr());
+		return -1L;
+	}
+
+	/* Initial position; write() also seeks to EOF each time. */
+	if (flags & CC_O_APPEND)
+		Seek(fh, 0L, OFFSET_END);
+
+	err = CC_ENOMEM;
+	fd = -1L;
+	cc_lock(ud);
+	desc = cc_fd_new(ud->root, fh, (short)flags);
+	if (desc != (cc_FileDesc *)NULL)
+	{
+		fd = cc_fd_bind(ud->root, desc, want);
+		if (fd == -1L)
+		{
+			err = CC_EMFILE;
+			(void)cc_fd_retire(ud->root, desc);
+		}
+	}
+	cc_unlock(ud);
+
+	if (fd == -1L)
+	{
+		if (desc != (cc_FileDesc *)NULL)
+			cc_fd_destroy(desc);
+		else
+			Close(fh);
+		cc_set_errno(err);
+	}
+	return fd;
+}
+
+LONG
+cc_close_fd(cc_task_UserData *ud, LONG fd, LONG quiet)
+{
+	cc_FdSlot *slot;
+	cc_FileDesc *desc;
+	LONG dead;
+
+	desc = (cc_FileDesc *)NULL;
+	dead = 0L;
+	cc_lock(ud);
+	slot = cc_fd_slot(ud->root, fd);
+	if (slot != (cc_FdSlot *)NULL)
+	{
+		desc = slot->desc;
+		slot->desc = (cc_FileDesc *)NULL;
+		/* The old number is dead from here on, whoever reuses the slot. */
+		if (CC_FD_SLOT(fd) >= CC_FD_FIRST_FREE)
+			slot->gen = (slot->gen + 1UL) & CC_FD_GEN_MASK;
+		desc->refs--;
+		dead = cc_fd_retire(ud->root, desc);
+	}
+	cc_unlock(ud);
+	if (desc == (cc_FileDesc *)NULL)
+	{
+		cc_fd_bad(ud, fd, quiet);
+		return -1L;
+	}
+	if (dead)
+		cc_fd_destroy(desc);
+	return 0L;
+}
+
+LONG
+cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet)
+{
+	cc_FileDesc *desc;
+	LONG n;
+	LONG err;
+
+	desc = cc_fd_enter(ud, fd, quiet);
+	if (desc == (cc_FileDesc *)NULL)
+		return -1L;
+	n = Read(desc->fh, buf, len);
+	err = IoErr();
+	cc_fd_leave(ud, desc);
+	if (n < 0L)
+	{
+		cc_fail_io(err);
+		return -1L;
+	}
+	return n;
+}
+
+LONG
+cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet)
+{
+	cc_FileDesc *desc;
+	LONG n;
+	LONG err;
+	LONG append;
+
+	desc = cc_fd_enter(ud, fd, quiet);
+	if (desc == (cc_FileDesc *)NULL)
+		return -1L;
+
+	/* POSIX O_APPEND: every write lands at the current EOF. */
+	append = (LONG)((desc->mode & (short)CC_O_APPEND) != 0);
+	n = 0L;
+	err = 0L;
+	if (append)
+	{
+		ObtainSemaphore(&desc->io_lock);
+		if (Seek(desc->fh, 0L, OFFSET_END) < 0L)
+		{
+			err = IoErr();
+			if (err != 0L)
+				n = -1L;
+		}
+	}
+	if (n == 0L)
+	{
+		n = Write(desc->fh, buf, len);
+		err = IoErr();
+	}
+	if (append)
+		ReleaseSemaphore(&desc->io_lock);
+	cc_fd_leave(ud, desc);
+	if (n < 0L)
+	{
+		cc_fail_io(err);
+		return -1L;
+	}
+	return n;
+}
+
+LONG
+cc_seek_fd(cc_task_UserData *ud, LONG fd, LONG offset, ULONG whence,
+	LONG quiet)
+{
+	cc_FileDesc *desc;
+	LONG mode;
+	LONG pos;
+	LONG err;
+
+	if (whence == (ULONG)CC_SEEK_SET)
+		mode = OFFSET_BEGINNING;
+	else if (whence == (ULONG)CC_SEEK_CUR)
+		mode = OFFSET_CURRENT;
+	else if (whence == (ULONG)CC_SEEK_END)
+		mode = OFFSET_END;
 	else
 	{
-		/* O_RDONLY or O_WRONLY on an existing file */
-		dosmode = MODE_OLDFILE;
+		cc_set_errno(CC_EINVAL);
+		return -1L;
 	}
-	return dosmode;
+
+	desc = cc_fd_enter(ud, fd, quiet);
+	if (desc == (cc_FileDesc *)NULL)
+		return -1L;
+
+	/* Seek returns the previous position; ask again for the new one.  The
+	 * semaphore keeps another thread's seek out from between the two.
+	 */
+	err = 0L;
+	ObtainSemaphore(&desc->io_lock);
+	pos = Seek(desc->fh, offset, mode);
+	if (pos < 0L)
+		err = IoErr();
+	if (err == 0L)
+	{
+		pos = Seek(desc->fh, 0L, OFFSET_CURRENT);
+		if (pos < 0L)
+			err = IoErr();
+	}
+	ReleaseSemaphore(&desc->io_lock);
+	cc_fd_leave(ud, desc);
+	if (err != 0L || pos < 0L)
+	{
+		/* Some handlers refuse to seek without giving a reason. */
+		cc_fail_io(err != 0L ? err : (LONG)ERROR_SEEK_ERROR);
+		return -1L;
+	}
+	return pos;
 }
+
+LONG
+cc_isatty_fd(cc_task_UserData *ud, LONG fd, LONG quiet)
+{
+	cc_FileDesc *desc;
+	LONG tty;
+
+	desc = cc_fd_enter(ud, fd, quiet);
+	if (desc == (cc_FileDesc *)NULL)
+		return 0L;
+	/*
+	 * Valid fd, not a console: return 0 without touching errno.
+	 * Setting ENOTTY here used to clobber errno on every putc('\\n')
+	 * to a console-backed stdout (line-buffer flush probes isatty).
+	 */
+	tty = IsInteractive(desc->fh) ? 1L : 0L;
+	cc_fd_leave(ud, desc);
+	return tty;
+}
+
+void
+cc_restore_cwd(cc_task_UserData *ud)
+{
+	BPTR old;
+
+	if (!ud->cwd_changed)
+		return;
+	ud->cwd_changed = 0L;
+	old = CurrentDir(ud->cwd_orig);
+	if (old == ud->cwd_ours)
+		UnLock(old);
+	else
+		CurrentDir(old); /* the program moved on by itself */
+}
+
+/* ---- LVOs ----------------------------------------------------------- */
 
 LONG __ASM__ __SAVE_DS__ open(
 	__REG__(a0, STRPTR name),
@@ -72,115 +456,29 @@ LONG __ASM__ __SAVE_DS__ open(
 	__REG__(d1, ULONG perms))
 {
 	cc_task_UserData *ud;
-	cc_FileDesc *fd;
-	BPTR fh;
-	BPTR lock;
-	LONG dosmode;
-	ULONG flags;
-	cc_check_break();
 
 	(void)perms;
+	cc_check_break();
 
 	ud = cc_get_ud();
-	if (ud == NULL || name == NULL)
+	if (ud == (cc_task_UserData *)NULL || name == (STRPTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
-
-	flags = mode;
-
-	/* O_EXCL with O_CREAT: fail if the object already exists */
-	if ((flags & CC_O_CREAT) && (flags & CC_O_EXCL))
-	{
-		lock = Lock(name, ACCESS_READ);
-		if (lock != NULL)
-		{
-			UnLock(lock);
-			cc_set_errno(CC_EEXIST);
-			return -1L;
-		}
-	}
-
-	dosmode = cc_open_dosmode(flags);
-	fh = Open(name, dosmode);
-	if (fh == NULL)
-	{
-		cc_set_errno(CC_ENOENT);
-		return -1L;
-	}
-
-	if (flags & CC_O_APPEND)
-	{
-		/* Initial position; write() also seeks to EOF each time. */
-		Seek(fh, 0L, OFFSET_END);
-	}
-
-	/* Soft open-file cap before registering (EMFILE). */
-	if (ud->OpenFiles.length >= CC_MAX_OPEN_FILES)
-	{
-		Close(fh);
-		cc_set_errno(CC_EMFILE);
-		return -1L;
-	}
-
-	fd = (cc_FileDesc *)add_head((APTR)&ud->OpenFiles, (LONG)sizeof(cc_FileDesc));
-	if (fd == NULL)
-	{
-		Close(fh);
-		cc_set_errno(CC_ENOMEM);
-		return -1L;
-	}
-
-	fd->fh = fh;
-	fd->mode = (short)flags;
-	fd->refs = 1;
-	fd->magic = CC_FD_MAGIC;
-	return (LONG)fd;
+	return cc_open_fd(ud, name, mode, -1L);
 }
 
 LONG __ASM__ __SAVE_DS__ close(
 	__REG__(d0, LONG fd))
 {
 	cc_task_UserData *ud;
-	cc_FileDesc *desc;
-	cc_node *node;
-	ULONG *hp;
+
 	cc_check_break();
-
 	ud = cc_get_ud();
-	/* Validate membership before any dos Close (forged fd must not hit OS). */
-	desc = cc_fd_from_list(ud, fd);
-	if (desc == (cc_FileDesc *)NULL)
+	if (ud == (cc_task_UserData *)NULL)
 		return -1L;
-
-	/*
-	 * Shared FileDesc (stdout/stderr when ErrorOutput==Output): drop one
-	 * owner and keep the BPTR alive until the last close.
-	 */
-	if (desc->refs > 1)
-	{
-		desc->refs--;
-		return 0L;
-	}
-
-	/* Stdio handles that wrap Input()/Output()/ErrorOutput must not Close */
-	if (!(desc->mode & CC_O_STDIO))
-	{
-		if (desc->fh != NULL)
-			Close(desc->fh);
-	}
-	desc->fh = NULL;
-	desc->magic = CC_FD_POISON;
-
-	/* remv_node unlinks only - free [ULONG][cc_node][data] block */
-	node = (cc_node *)remv_node((APTR)&ud->OpenFiles, (APTR)desc);
-	if (node != NULL)
-	{
-		hp = ((ULONG *)node) - 1;
-		FreeMem(hp, *hp);
-	}
-	return 0L;
+	return cc_close_fd(ud, fd, 0L);
 }
 
 LONG __ASM__ __SAVE_DS__ remove(
@@ -198,7 +496,7 @@ LONG __ASM__ __SAVE_DS__ remove(
 	ok = DeleteFile(name);
 	if (!ok)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -220,7 +518,7 @@ LONG __ASM__ __SAVE_DS__ rename(
 	ok = Rename(oldname, newname);
 	if (!ok)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -231,9 +529,6 @@ LONG __ASM__ __SAVE_DS__ read(
 	__REG__(a0, APTR buf),
 	__REG__(d1, LONG len))
 {
-	cc_task_UserData *ud;
-	cc_FileDesc *desc;
-	LONG n;
 	cc_check_break();
 
 	if (buf == NULL || len < 0L)
@@ -241,24 +536,7 @@ LONG __ASM__ __SAVE_DS__ read(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
-
-	ud = cc_get_ud();
-	desc = cc_fd_from_list(ud, fd);
-	if (desc == (cc_FileDesc *)NULL)
-		return -1L;
-	if (desc->fh == NULL)
-	{
-		cc_set_errno(CC_EBADF);
-		return -1L;
-	}
-
-	n = Read(desc->fh, buf, len);
-	if (n < 0L)
-	{
-		cc_set_errno(CC_EACCES);
-		return -1L;
-	}
-	return n;
+	return cc_read_fd(cc_get_ud(), fd, buf, len, 0L);
 }
 
 LONG __ASM__ __SAVE_DS__ write(
@@ -266,10 +544,6 @@ LONG __ASM__ __SAVE_DS__ write(
 	__REG__(a0, APTR buf),
 	__REG__(d1, LONG len))
 {
-	cc_task_UserData *ud;
-	cc_FileDesc *desc;
-	LONG n;
-	LONG oldpos;
 	cc_check_break();
 
 	if (buf == NULL || len < 0L)
@@ -277,35 +551,7 @@ LONG __ASM__ __SAVE_DS__ write(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
-
-	ud = cc_get_ud();
-	desc = cc_fd_from_list(ud, fd);
-	if (desc == (cc_FileDesc *)NULL)
-		return -1L;
-	if (desc->fh == NULL)
-	{
-		cc_set_errno(CC_EBADF);
-		return -1L;
-	}
-
-	/* POSIX O_APPEND: every write lands at the current EOF. */
-	if (desc->mode & (short)CC_O_APPEND)
-	{
-		oldpos = Seek(desc->fh, 0L, OFFSET_END);
-		if (oldpos < 0L && IoErr() != 0L)
-		{
-			cc_set_errno(CC_EINVAL);
-			return -1L;
-		}
-	}
-
-	n = Write(desc->fh, buf, len);
-	if (n < 0L)
-	{
-		cc_set_errno(CC_EACCES);
-		return -1L;
-	}
-	return n;
+	return cc_write_fd(cc_get_ud(), fd, buf, len, 0L);
 }
 
 LONG __ASM__ __SAVE_DS__ creat(
@@ -321,78 +567,15 @@ LONG __ASM__ __SAVE_DS__ lseek(
 	__REG__(d1, LONG offset),
 	__REG__(d2, ULONG whence))
 {
-	cc_task_UserData *ud;
-	cc_FileDesc *desc;
-	LONG mode;
-	LONG oldpos;
-	LONG newpos;
 	cc_check_break();
-
-	ud = cc_get_ud();
-	desc = cc_fd_from_list(ud, fd);
-	if (desc == (cc_FileDesc *)NULL)
-		return -1L;
-	if (desc->fh == NULL)
-	{
-		cc_set_errno(CC_EBADF);
-		return -1L;
-	}
-
-	if (whence == (ULONG)CC_SEEK_SET)
-		mode = OFFSET_BEGINNING;
-	else if (whence == (ULONG)CC_SEEK_CUR)
-		mode = OFFSET_CURRENT;
-	else if (whence == (ULONG)CC_SEEK_END)
-		mode = OFFSET_END;
-	else
-	{
-		cc_set_errno(CC_EINVAL);
-		return -1L;
-	}
-
-	/* Seek returns the previous position; ask again for the new one */
-	oldpos = Seek(desc->fh, offset, mode);
-	if (oldpos < 0L && IoErr() != 0L)
-	{
-		cc_set_errno(CC_EINVAL);
-		return -1L;
-	}
-
-	newpos = Seek(desc->fh, 0L, OFFSET_CURRENT);
-	if (newpos < 0L)
-	{
-		cc_set_errno(CC_EINVAL);
-		return -1L;
-	}
-	return newpos;
+	return cc_seek_fd(cc_get_ud(), fd, offset, whence, 0L);
 }
 
 LONG __ASM__ __SAVE_DS__ isatty(
 	__REG__(d0, LONG fd))
 {
-	cc_task_UserData *ud;
-	cc_FileDesc *desc;
 	cc_check_break();
-
-	ud = cc_get_ud();
-	desc = cc_fd_from_list(ud, fd);
-	if (desc == (cc_FileDesc *)NULL)
-		return 0L;
-	if (desc->fh == NULL)
-	{
-		cc_set_errno(CC_EBADF);
-		return 0L;
-	}
-
-	if (IsInteractive(desc->fh))
-		return 1L;
-
-	/*
-	 * Valid fd, not a console: return 0 without touching errno.
-	 * Setting ENOTTY here used to clobber errno on every putc('\\n')
-	 * to a console-backed stdout (line-buffer flush probes isatty).
-	 */
-	return 0L;
+	return cc_isatty_fd(cc_get_ud(), fd, 0L);
 }
 
 LONG __ASM__ __SAVE_DS__ access(
@@ -402,6 +585,7 @@ LONG __ASM__ __SAVE_DS__ access(
 	BPTR lock;
 	struct FileInfoBlock *fib;
 	LONG ok;
+	LONG err;
 	ULONG prot;
 	cc_check_break();
 
@@ -414,7 +598,7 @@ LONG __ASM__ __SAVE_DS__ access(
 	lock = Lock(name, ACCESS_READ);
 	if (lock == NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 
@@ -434,13 +618,14 @@ LONG __ASM__ __SAVE_DS__ access(
 	}
 
 	ok = Examine(lock, fib);
+	err = IoErr();
 	prot = (ULONG)fib->fib_Protection;
 	FreeMem(fib, sizeof(struct FileInfoBlock));
 	UnLock(lock);
 
 	if (!ok)
 	{
-		cc_set_errno(CC_EACCES);
+		cc_fail_io(err);
 		return -1L;
 	}
 
@@ -473,9 +658,8 @@ static void cc_stat_from_fib(struct FileInfoBlock *fib, cc_stat *st, LONG full)
 
 	if (full)
 	{
+		/* dos.library: positive is a directory, negative a file. */
 		if (fib->fib_DirEntryType > 0)
-			st->st_mode = (UWORD)CC_S_IFREG;
-		else if (fib->fib_DirEntryType < 0)
 			st->st_mode = (UWORD)CC_S_IFDIR;
 		else
 			st->st_mode = (UWORD)CC_S_IFREG;
@@ -499,11 +683,12 @@ static LONG cc_fill_stat(STRPTR name, cc_stat *st, LONG full)
 	BPTR lock;
 	struct FileInfoBlock *fib;
 	LONG ok;
+	LONG err;
 
 	lock = Lock(name, ACCESS_READ);
 	if (lock == NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 
@@ -516,11 +701,12 @@ static LONG cc_fill_stat(STRPTR name, cc_stat *st, LONG full)
 	}
 
 	ok = Examine(lock, fib);
+	err = IoErr();
 	UnLock(lock);
 	if (!ok)
 	{
 		FreeMem(fib, sizeof(struct FileInfoBlock));
-		cc_set_errno(CC_EACCES);
+		cc_fail_io(err);
 		return -1L;
 	}
 
@@ -563,6 +749,7 @@ STRPTR __ASM__ __SAVE_DS__ getcwd(
 	BPTR lock;
 	STRPTR out;
 	LONG alloced;
+	LONG err;
 	cc_check_break();
 
 	if (size < 0L)
@@ -597,7 +784,10 @@ STRPTR __ASM__ __SAVE_DS__ getcwd(
 	lock = pr->pr_CurrentDir;
 	if (!NameFromLock(lock, out, size))
 	{
-		cc_set_errno(CC_ERANGE);
+		err = IoErr();
+		cc_fail_io(err);
+		if (err == ERROR_LINE_TOO_LONG)
+			cc_set_errno(CC_ERANGE); /* POSIX: buffer too small */
 		if (alloced)
 			free(out);
 		return (STRPTR)NULL;
@@ -605,29 +795,72 @@ STRPTR __ASM__ __SAVE_DS__ getcwd(
 	return out;
 }
 
+/*
+ * The lock a program starts with belongs to the Shell or to Workbench, which
+ * use it again after the program ends, so it is remembered and never
+ * unlocked.  ClearSTDIO puts it back: a program changes its own directory,
+ * not that of the Shell it was started from.
+ */
 LONG __ASM__ __SAVE_DS__ chdir(
 	__REG__(a0, STRPTR path))
 {
+	cc_task_UserData *ud;
+	struct FileInfoBlock *fib;
 	BPTR lock;
 	BPTR old;
+	LONG ok;
+	LONG isdir;
+	LONG err;
+
 	cc_check_break();
 
-	if (path == (STRPTR)NULL)
+	ud = cc_get_ud();
+	if (ud == (cc_task_UserData *)NULL || path == (STRPTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
 
 	lock = Lock(path, ACCESS_READ);
-	if (lock == NULL)
+	if (lock == (BPTR)NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
+		return -1L;
+	}
+
+	/* CurrentDir() accepts the lock of a file without complaint. */
+	fib = (struct FileInfoBlock *)AllocMem(
+		sizeof(struct FileInfoBlock), MEMF_CLEAR);
+	if (fib == (struct FileInfoBlock *)NULL)
+	{
+		UnLock(lock);
+		cc_set_errno(CC_ENOMEM);
+		return -1L;
+	}
+	ok = Examine(lock, fib);
+	err = IoErr();
+	isdir = (LONG)(fib->fib_DirEntryType > 0);
+	FreeMem(fib, sizeof(struct FileInfoBlock));
+	if (!ok || !isdir)
+	{
+		UnLock(lock);
+		if (!ok)
+			cc_fail_io(err);
+		else
+			cc_set_errno(CC_ENOTDIR);
 		return -1L;
 	}
 
 	old = CurrentDir(lock);
-	if (old != NULL)
+	if (!ud->cwd_changed)
+	{
+		ud->cwd_orig = old;
+		ud->cwd_changed = 1L;
+	}
+	else if (old == ud->cwd_ours)
 		UnLock(old);
+	/* else: the program called CurrentDir() itself; old is its lock. */
+	ud->cwd_ours = lock;
 	return 0L;
 }
 
@@ -638,6 +871,7 @@ STRPTR __ASM__ __SAVE_DS__ realpath(
 	BPTR lock;
 	STRPTR out;
 	LONG alloced;
+	LONG err;
 	cc_check_break();
 
 	if (path == (STRPTR)NULL)
@@ -662,7 +896,7 @@ STRPTR __ASM__ __SAVE_DS__ realpath(
 	lock = Lock(path, ACCESS_READ);
 	if (lock == NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		if (alloced)
 			free(out);
 		return (STRPTR)NULL;
@@ -670,8 +904,9 @@ STRPTR __ASM__ __SAVE_DS__ realpath(
 
 	if (!NameFromLock(lock, out, CC_PATH_MAX))
 	{
+		err = IoErr();
 		UnLock(lock);
-		cc_set_errno(CC_ERANGE);
+		cc_fail_io(err);
 		if (alloced)
 			free(out);
 		return (STRPTR)NULL;
@@ -698,7 +933,7 @@ LONG __ASM__ __SAVE_DS__ mkdir(
 	lock = CreateDir(path);
 	if (lock == NULL)
 	{
-		cc_set_errno(CC_EEXIST);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	UnLock(lock);
@@ -711,6 +946,8 @@ LONG __ASM__ __SAVE_DS__ rmdir(
 	BPTR lock;
 	struct FileInfoBlock *fib;
 	LONG ok;
+	LONG err;
+	LONG isdir;
 	cc_check_break();
 
 	if (path == (STRPTR)NULL)
@@ -722,7 +959,7 @@ LONG __ASM__ __SAVE_DS__ rmdir(
 	lock = Lock(path, ACCESS_READ);
 	if (lock == NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 
@@ -736,18 +973,24 @@ LONG __ASM__ __SAVE_DS__ rmdir(
 	}
 
 	ok = Examine(lock, fib);
+	err = IoErr();
 	UnLock(lock);
-	if (!ok || fib->fib_DirEntryType < 0)
+	isdir = (LONG)(fib->fib_DirEntryType > 0);
+	FreeMem(fib, sizeof(struct FileInfoBlock));
+	if (!ok)
 	{
-		FreeMem(fib, sizeof(struct FileInfoBlock));
-		cc_set_errno(CC_EINVAL);
+		cc_fail_io(err);
 		return -1L;
 	}
-	FreeMem(fib, sizeof(struct FileInfoBlock));
+	if (!isdir)
+	{
+		cc_set_errno(CC_ENOTDIR);
+		return -1L;
+	}
 
 	if (!DeleteFile(path))
 	{
-		cc_set_errno(CC_EACCES);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -780,7 +1023,7 @@ LONG __ASM__ __SAVE_DS__ chmod(
 
 	if (!SetProtection(path, (LONG)prot))
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -820,7 +1063,7 @@ LONG __ASM__ __SAVE_DS__ utime(
 
 	if (!SetFileDate(path, &ds))
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -834,19 +1077,12 @@ LONG __ASM__ __SAVE_DS__ fstat(
 	cc_FileDesc *desc;
 	struct FileInfoBlock *fib;
 	LONG ok;
+	LONG err;
 	cc_check_break();
 
 	if (buf == (APTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
-		return -1L;
-	}
-
-	ud = cc_get_ud();
-	desc = cc_fd_from_list(ud, fd);
-	if (desc == (cc_FileDesc *)NULL || desc->fh == NULL)
-	{
-		cc_set_errno(CC_EBADF);
 		return -1L;
 	}
 
@@ -857,11 +1093,26 @@ LONG __ASM__ __SAVE_DS__ fstat(
 		return -1L;
 	}
 
+	ud = cc_get_ud();
+	desc = cc_fd_enter(ud, fd, 1L);
+	if (desc == (cc_FileDesc *)NULL)
+	{
+		FreeMem(fib, sizeof(struct FileInfoBlock));
+		if (ud != (cc_task_UserData *)NULL && ud->late_panic)
+		{
+			ud->late_panic = 0;
+			cc_panic(20L);
+		}
+		return -1L;
+	}
+
 	ok = ExamineFH(desc->fh, fib);
+	err = IoErr();
+	cc_fd_leave(ud, desc);
 	if (!ok)
 	{
 		FreeMem(fib, sizeof(struct FileInfoBlock));
-		cc_set_errno(CC_EACCES);
+		cc_fail_io(err);
 		return -1L;
 	}
 
@@ -886,7 +1137,7 @@ LONG __ASM__ __SAVE_DS__ symlink(
 	/* soft != 0: dest is a pointer to the link text (dos MakeLink). */
 	if (!MakeLink(linkpath, (LONG)target, 1L))
 	{
-		cc_set_errno(CC_EEXIST);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -901,6 +1152,7 @@ LONG __ASM__ __SAVE_DS__ readlink(
 	STRPTR namepart;
 	LONG ok;
 	LONG len;
+	LONG err;
 	cc_check_break();
 
 	if (path == (STRPTR)NULL || buf == (STRPTR)NULL || bufsiz <= 0L)
@@ -912,16 +1164,17 @@ LONG __ASM__ __SAVE_DS__ readlink(
 	dp = GetDeviceProc(path, (struct DevProc *)NULL);
 	if (dp == (struct DevProc *)NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 
 	namepart = FilePart(path);
 	ok = ReadLink(dp->dvp_Port, dp->dvp_Lock, namepart, buf, (ULONG)bufsiz);
+	err = IoErr();
 	FreeDeviceProc(dp);
 	if (!ok)
 	{
-		cc_set_errno(CC_EINVAL);
+		cc_fail_io(err);
 		return -1L;
 	}
 

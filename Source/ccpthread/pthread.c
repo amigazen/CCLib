@@ -5,9 +5,13 @@
 /*
  * pthread.c - create / join / detach / exit / self
  *
- * Process model and MsgPort handshake match unix.lib.  CClib-only deltas:
- * worker SetupSTDIO / ClearSTDIO, thr_ctx on the session (SetupSTDIO owns
- * tc_UserData), and main-thread ensure via thr_ctx.
+ * Process model follows unix.lib.  CClib-only deltas: each worker joins its
+ * creator's session (one heap and one set of files per program), thr_ctx
+ * hangs on the session block, and main gets a cc_Thread on first use.
+ *
+ * No signal is kept per thread.  A task has 16 to give away, and one
+ * allocated by the creator could be neither freed nor waited for by another
+ * task, so pthread_join allocates its own for as long as it waits.
  */
 
 #include <exec/types.h>
@@ -36,10 +40,22 @@ void __stdargs cc_geta4(void);
 /* Defined below; cancel check may pthread_exit. */
 void pthread_exit(void *retval);
 
+/*
+ * CRT (crt/cc_crt.c): atexit handlers, ClearSTDIO, CloseLibrary, end of the
+ * process.  Not taken from <stdlib.h>, which does not say __stdargs.
+ */
+extern void __stdargs __saveds exit(LONG code);
+
 struct List cc_thr_list;
-struct SignalSemaphore cc_thr_list_sem;
 pthread_t cc_thr_next_id = 1;
 static LONG cc_thr_inited;
+
+/*
+ * Main inside pthread_exit, waiting for the last thread to end, and the
+ * signal it allocated for that (-1: none free, it polls).  Under Forbid().
+ */
+static struct Task *cc_thr_leaver;
+static BYTE cc_thr_leave_sig = -1;
 
 /* Global TLS key table (unix.lib2 tls_keys). */
 typedef struct
@@ -58,27 +74,28 @@ cc_thr_init_cancel(cc_Thread *tp)
 	tp->cancel_state = PTHREAD_CANCEL_ENABLE;
 	tp->cancel_type = PTHREAD_CANCEL_DEFERRED;
 	tp->cancel_sm = CC_THR_RUNNING;
-	InitSemaphore(&tp->cancel_sem);
-	tp->cancel_inited = 1;
 }
 
 void
 cc_thr_cancel_check(cc_Thread *tp)
 {
-	if (tp == (cc_Thread *)NULL || !tp->cancel_inited)
+	LONG now;
+
+	if (tp == (cc_Thread *)NULL)
 		return;
 	if (tp->cancel_state != PTHREAD_CANCEL_ENABLE)
 		return;
 
-	ObtainSemaphore(&tp->cancel_sem);
+	now = 0L;
+	Forbid();
 	if (tp->cancel_sm == CC_THR_CANCEL_REQUESTED)
 	{
 		tp->cancel_sm = CC_THR_CANCELED;
-		ReleaseSemaphore(&tp->cancel_sem);
-		pthread_exit(PTHREAD_CANCELED);
-		return;
+		now = 1L;
 	}
-	ReleaseSemaphore(&tp->cancel_sem);
+	Permit();
+	if (now)
+		pthread_exit(PTHREAD_CANCELED);
 }
 
 void
@@ -128,30 +145,36 @@ cc_thr_check_break(void)
 }
 
 /*
- * Wait for sigmask, but always wake on CC_BREAK_MASK so the session abort
- * hook can force a panic/exit (join / cond / sem must not ignore breaks).
+ * Wait for sigmask, but always wake on Ctrl-C so the session abort hook can
+ * force an exit (join / cond / sem must not ignore breaks).
  */
 void
 cc_thr_wait_or_break(ULONG sigmask)
 {
 	ULONG got;
-	ULONG brk;
+	ULONG watch;
 
+	watch = CC_BREAK_ABORT;
 	for (;;)
 	{
-		got = Wait(sigmask | CC_BREAK_MASK);
-		brk = got & CC_BREAK_MASK;
-		if (brk != 0UL)
+		got = Wait(sigmask | watch);
+		if ((got & watch) != 0UL)
 		{
 			/*
-			 * Wait already cleared the bits from the task mask.
-			 * Re-assert so CheckBreak sees them and runs abort_func.
+			 * Wait already cleared the bit from the task mask.
+			 * Re-assert so CheckBreak sees it and runs abort_func.
 			 */
-			SignalBreak(brk);
+			SignalBreak(watch);
 			(void)CheckBreak();
-			/* Test abort hooks may return; keep waiting. */
-			continue;
+			/*
+			 * Still here: the hook returned (tests), or none is
+			 * armed and the bit stays pending.  In that case stop
+			 * watching it, or Wait would return at once for ever.
+			 */
+			if ((SetSignal(0UL, 0UL) & watch) != 0UL)
+				watch = 0UL;
 		}
+		/* Not "else": both may arrive together. */
 		if ((got & sigmask) != 0UL)
 			return;
 	}
@@ -169,55 +192,86 @@ cc_thr_invoke(void *(*fn)(void *), void *arg)
 	return (*fn)(arg);
 }
 
-static void __stdargs
+/*
+ * Under Forbid().  A task that ends (Ctrl-C, panic, cancel) inside
+ * pthread_join must not leave its address behind: the thread would signal a
+ * dead task, and nobody else could join it.  The same goes for main when it
+ * is waiting in pthread_exit.
+ */
+static void
+cc_thr_drop_claims(struct Task *me)
+{
+	cc_Thread *tp;
+	struct Node *n;
+
+	if (cc_thr_leaver == me)
+		cc_thr_leaver = (struct Task *)NULL;
+
+	n = cc_thr_list.lh_Head;
+	while (n->ln_Succ != (struct Node *)NULL)
+	{
+		tp = (cc_Thread *)n;
+		if (tp->joiner == me)
+		{
+			tp->joiner = (struct Task *)NULL;
+			tp->join_sig = -1;
+		}
+		n = n->ln_Succ;
+	}
+}
+
+/*
+ * Last act of a worker, after ClearSTDIO: publish the result, wake the
+ * joiner, or free the block of a detached thread.
+ *
+ * Returns in Forbid() on purpose.  Once the joiner knows, main may exit and
+ * the program be unloaded, while this task still has instructions of it to
+ * run.  Forbid() ends by itself when the task does.
+ */
+static void
+cc_thr_finish(cc_Thread *tp, void *result)
+{
+	struct Task *me;
+
+	me = FindTask((STRPTR)NULL);
+	Forbid();
+	/* A library older than the join support restores what we planted. */
+	me->tc_UserData = (APTR)NULL;
+	cc_thr_drop_claims(me);
+	tp->result = result;
+	tp->finished = 1;
+	tp->child = (struct Process *)NULL;
+	if (tp->detached)
+	{
+		Remove(&tp->node);
+		tp->magic = 0UL;
+		FreeMem(tp, sizeof(cc_Thread));
+	}
+	else if (tp->joiner != (struct Task *)NULL && tp->join_sig >= 0)
+		Signal(tp->joiner, 1UL << tp->join_sig);
+	/* Main looks for itself whether this was the last one. */
+	if (cc_thr_leaver != (struct Task *)NULL && cc_thr_leave_sig >= 0)
+		Signal(cc_thr_leaver, 1UL << cc_thr_leave_sig);
+}
+
+/* Abort hook of a worker: Ctrl-C or panic.  Called with the library's A4. */
+static void __stdargs __saveds
 cc_thr_abort(LONG code)
 {
 	cc_Thread *tp;
-	cc_task_UserData *ud;
-	struct Task *task;
-	struct Process *parent;
-	BYTE parent_sig;
-	LONG detached;
 
 	(void)code;
 
 	/*
-	 * Worker panic/Ctrl-C: wake joiners before RemTask so main does not
-	 * hang in pthread_join / atexit.
+	 * Wake joiners before RemTask so main does not hang in
+	 * pthread_join / atexit.
 	 */
-	tp = (cc_Thread *)NULL;
-	task = FindTask((STRPTR)NULL);
-	if (task != (struct Task *)NULL)
-	{
-		ud = (cc_task_UserData *)task->tc_UserData;
-		if (ud != (cc_task_UserData *)NULL)
-			tp = (cc_Thread *)ud->thr_ctx;
-	}
-
+	tp = cc_thr_current();
+	cc_geta4();
 	ClearSTDIO();
-
-	if (tp != (cc_Thread *)NULL && tp->magic == CC_THR_MAGIC && !tp->is_main)
-	{
-		Forbid();
-		tp->result = PTHREAD_CANCELED;
-		tp->finished = 1;
-		detached = tp->detached;
-		parent = tp->parent;
-		parent_sig = tp->parent_sig;
-		if (!detached && parent_sig >= 0 && parent != (struct Process *)NULL)
-			Signal((struct Task *)parent, 1UL << parent_sig);
-		Permit();
-		if (detached)
-		{
-			ObtainSemaphore(&cc_thr_list_sem);
-			Remove(&tp->node);
-			ReleaseSemaphore(&cc_thr_list_sem);
-			if (parent_sig >= 0)
-				FreeSignal(parent_sig);
-			FreeMem(tp, sizeof(cc_Thread));
-		}
-	}
-
+	cc_geta4();
+	if (tp != (cc_Thread *)NULL && !tp->is_main)
+		cc_thr_finish(tp, PTHREAD_CANCELED);
 	RemTask((struct Task *)NULL);
 }
 
@@ -225,10 +279,54 @@ void __stdargs __saveds
 cc_thr_session_teardown(APTR ctx)
 {
 	cc_Thread *tp;
+	cc_Thread *other;
+	cc_WaitUndo *undo;
+	struct Node *n;
+	struct Node *next;
 
 	tp = (cc_Thread *)ctx;
-	if (tp != (cc_Thread *)NULL && tp->magic == CC_THR_MAGIC)
-		cc_thr_run_tls_dtors(tp);
+	if (tp == (cc_Thread *)NULL || tp->magic != CC_THR_MAGIC)
+		return;
+
+	/*
+	 * Killed inside a wait: leave the queue before anything else, while
+	 * the stack that holds the entry still exists.  Innermost first.
+	 */
+	while ((undo = tp->undo) != (cc_WaitUndo *)NULL)
+	{
+		tp->undo = undo->prev;
+		(*undo->fn)(undo->arg);
+	}
+
+	cc_thr_run_tls_dtors(tp);
+	if (!tp->is_main)
+		return; /* cc_thr_finish does the rest */
+
+	/*
+	 * Main ends: nobody will join any more.  Free what has finished and
+	 * let the threads that still run free themselves.
+	 */
+	Forbid();
+	cc_thr_drop_claims((struct Task *)tp->child);
+	n = cc_thr_list.lh_Head;
+	while (n->ln_Succ != (struct Node *)NULL)
+	{
+		next = n->ln_Succ;
+		other = (cc_Thread *)n;
+		if (other->joiner == (struct Task *)NULL)
+		{
+			if (other == tp || other->finished)
+			{
+				Remove(n);
+				other->magic = 0UL;
+				FreeMem(other, sizeof(cc_Thread));
+			}
+			else
+				other->detached = 1;
+		}
+		n = next;
+	}
+	Permit();
 }
 
 void
@@ -247,7 +345,6 @@ cc_thr_ensure_list(void)
 	if (cc_thr_inited)
 		return 0;
 	cc_thr_newlist(&cc_thr_list);
-	InitSemaphore(&cc_thr_list_sem);
 	InitSemaphore(&cc_tls_sem);
 	memset((APTR)cc_tls_keys, 0, sizeof(cc_tls_keys));
 	cc_tls_inited = 1;
@@ -262,20 +359,25 @@ cc_thr_find(pthread_t id)
 	cc_Thread *tp;
 	struct Node *n;
 
-	ObtainSemaphore(&cc_thr_list_sem);
+	if (!cc_thr_inited)
+		return (cc_Thread *)NULL;
 	n = cc_thr_list.lh_Head;
 	while (n->ln_Succ != (struct Node *)NULL)
 	{
 		tp = (cc_Thread *)n;
 		if (tp->magic == CC_THR_MAGIC && tp->id == id)
-		{
-			ReleaseSemaphore(&cc_thr_list_sem);
 			return tp;
-		}
 		n = n->ln_Succ;
 	}
-	ReleaseSemaphore(&cc_thr_list_sem);
 	return (cc_Thread *)NULL;
+}
+
+/* Under Forbid(). */
+static void
+cc_thr_enlist(cc_Thread *tp)
+{
+	tp->id = cc_thr_next_id++;
+	AddTail(&cc_thr_list, &tp->node);
 }
 
 cc_Thread *
@@ -283,23 +385,12 @@ cc_thr_current(void)
 {
 	cc_task_UserData *ud;
 	cc_Thread *tp;
-	struct Task *t;
 
-	/* After SetupSTDIO the pair is on the session, not tc_UserData. */
 	ud = (cc_task_UserData *)GetSTDIO();
 	if (ud != (cc_task_UserData *)NULL && ud->thr_ctx != (APTR)NULL)
 	{
 		tp = (cc_Thread *)ud->thr_ctx;
 		if (tp->magic == CC_THR_MAGIC)
-			return tp;
-	}
-
-	/* unix.lib2: pair still in tc_UserData during MsgPort Wait handshake. */
-	t = FindTask((STRPTR)NULL);
-	if (t != (struct Task *)NULL)
-	{
-		tp = (cc_Thread *)t->tc_UserData;
-		if (tp != (cc_Thread *)NULL && tp->magic == CC_THR_MAGIC)
 			return tp;
 	}
 	return (cc_Thread *)NULL;
@@ -327,65 +418,75 @@ cc_thr_ensure_main(void)
 	tp->magic = CC_THR_MAGIC;
 	tp->is_main = 1;
 	tp->child = (struct Process *)FindTask((STRPTR)NULL);
-	tp->parent = tp->child;
-	tp->parent_sig = -1;
-	tp->finished = 1;
+	tp->join_sig = -1;
 	cc_thr_init_cancel(tp);
 
-	ObtainSemaphore(&cc_thr_list_sem);
-	tp->id = cc_thr_next_id++;
-	AddTail(&cc_thr_list, &tp->node);
-	ReleaseSemaphore(&cc_thr_list_sem);
+	Forbid();
+	cc_thr_enlist(tp);
+	Permit();
 
 	ud->thr_ctx = (APTR)tp;
 	ud->thr_teardown = cc_thr_session_teardown;
 	return tp;
 }
 
+/* Release the creator.  hs is gone once Permit() lets it run. */
+static void
+cc_thr_report(cc_ThrStart *hs, LONG ok)
+{
+	Forbid();
+	hs->ok = ok;
+	hs->started = 1;
+	Signal(hs->creator, SIGF_SINGLE);
+	Permit();
+}
+
 /*
  * unix.lib2 ThreadEntry: Wait(MsgPort), read tc_UserData, run start.
- * CClib: SetupSTDIO needs a real session in tc_UserData — clear the
- * ThreadPair out before any LVO (SetupSTDIO's first act is cc_check_break /
- * cc_get_ud, which must not see the pair as a session).
+ *
+ * CClib: join the creator's session.  Its block is planted in tc_UserData
+ * for SetSTDIO, which recognises a session that belongs to another task.
+ * The creator is held in pthread_create until that is done, so its session
+ * cannot disappear meanwhile.
  */
 void __stdargs __saveds
 cc_thread_entry(void)
 {
 	cc_Thread *tp;
+	cc_ThrStart *hs;
 	cc_task_UserData *ud;
 	struct Process *proc;
 	void *rv;
-	LONG detached;
-	struct Process *parent;
-	BYTE parent_sig;
 
 	proc = (struct Process *)FindTask((STRPTR)NULL);
 
-	/* Wait for parent Signal after tc_UserData = pair (unix.lib2). */
+	/* Wait for the creator's Signal after tc_UserData = pair. */
 	Wait(1UL << proc->pr_MsgPort.mp_SigBit);
 
-	Forbid();
 	tp = (cc_Thread *)proc->pr_Task.tc_UserData;
-	/* Pair must not remain in UserData across CClib LVOs. */
-	proc->pr_Task.tc_UserData = (APTR)NULL;
-	Permit();
-
 	if (tp == (cc_Thread *)NULL || tp->magic != CC_THR_MAGIC)
 		return;
+	hs = tp->hs;
+	proc->pr_Task.tc_UserData = hs->creator_ud;
 
 	/*
-	 * CClib session.  Stream pointers on the ThreadPair so CRT globals
-	 * stdin/stdout/stderr (parent) are not overwritten.
+	 * Stream pointers and errno on the ThreadPair, so the CRT globals of
+	 * the program are not overwritten.  SetSTDIO is called by itself, so
+	 * that SetupSTDIO of an older library does not take the creator's
+	 * session for ours.
+	 *
+	 * Install abort only after thr_ctx is set: cc_thr_abort needs it to
+	 * find the pair and wake a joiner.
 	 */
-	tp->thr_errno = 0;
-	tp->fp_stdin = (FILE *)NULL;
-	tp->fp_stdout = (FILE *)NULL;
-	tp->fp_stderr = (FILE *)NULL;
-	/*
-	 * Install abort only after thr_ctx is set.  If SetupSTDIO panics with
-	 * cc_thr_abort armed but thr_ctx still NULL, RemTask runs and the
-	 * parent hangs forever in pthread_join.
-	 */
+	if (!SetSTDIO())
+	{
+		proc->pr_Task.tc_UserData = (APTR)NULL;
+		cc_geta4();
+		Forbid(); /* see cc_thr_finish */
+		cc_thr_report(hs, 0L);
+		return;
+	}
+	cc_geta4();
 	if (!SetupSTDIO(
 		(FILE **)&tp->fp_stdin, (FILE **)&tp->fp_stdout,
 		(FILE **)&tp->fp_stderr,
@@ -393,14 +494,12 @@ cc_thread_entry(void)
 		(APTR)NULL, 0L, (char *)NULL, (APTR)NULL,
 		(APTR)NULL))
 	{
+		cc_geta4();
+		ClearSTDIO();
+		proc->pr_Task.tc_UserData = (APTR)NULL;
+		cc_geta4();
 		Forbid();
-		tp->result = (void *)NULL;
-		tp->finished = 1;
-		parent_sig = tp->parent_sig;
-		parent = tp->parent;
-		if (parent_sig >= 0 && parent != (struct Process *)NULL)
-			Signal((struct Task *)parent, 1UL << parent_sig);
-		Permit();
+		cc_thr_report(hs, 0L);
 		return;
 	}
 
@@ -411,12 +510,15 @@ cc_thread_entry(void)
 	cc_geta4();
 
 	ud = (cc_task_UserData *)GetSTDIO();
+	cc_geta4();
 	if (ud != (cc_task_UserData *)NULL)
 	{
 		ud->thr_ctx = (APTR)tp;
 		ud->thr_teardown = cc_thr_session_teardown;
 	}
 	SetAbortFunc((APTR)cc_thr_abort);
+	cc_geta4();
+	cc_thr_report(hs, 1L);
 
 	/*
 	 * Library LVOs do not preserve A4.  Invoke via __saveds trampoline
@@ -434,26 +536,7 @@ cc_thread_entry(void)
 
 	ClearSTDIO();
 	cc_geta4();
-
-	Forbid();
-	tp->result = rv;
-	tp->finished = 1;
-	detached = tp->detached;
-	parent = tp->parent;
-	parent_sig = tp->parent_sig;
-	if (!detached && parent_sig >= 0 && parent != (struct Process *)NULL)
-		Signal((struct Task *)parent, 1UL << parent_sig);
-	Permit();
-
-	if (detached)
-	{
-		ObtainSemaphore(&cc_thr_list_sem);
-		Remove(&tp->node);
-		ReleaseSemaphore(&cc_thr_list_sem);
-		if (parent_sig >= 0)
-			FreeSignal(parent_sig);
-		FreeMem(tp, sizeof(cc_Thread));
-	}
+	cc_thr_finish(tp, rv);
 }
 
 int
@@ -522,7 +605,8 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 	struct Process *child;
 	ULONG stack;
 	LONG detached;
-	BYTE sig;
+	pthread_t id;
+	cc_ThrStart hs;
 	char name[32];
 	struct TagItem tags[12];
 	LONG ti;
@@ -534,6 +618,11 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 	if (GetSTDIO() == (APTR)NULL)
 		return EAGAIN;
 	if (cc_thr_ensure_list() != 0)
+		return EAGAIN;
+	/* Main needs its teardown hook, which frees what is never joined.  A
+	 * worker has a cc_Thread already.
+	 */
+	if (cc_thr_ensure_main() == (cc_Thread *)NULL)
 		return EAGAIN;
 
 	stack = (ULONG)PTHREAD_STACK_MIN;
@@ -550,25 +639,23 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 	if (tp == (cc_Thread *)NULL)
 		return EAGAIN;
 
-	sig = AllocSignal(-1L);
-	if (sig < 0)
-	{
-		FreeMem(tp, sizeof(cc_Thread));
-		return EAGAIN;
-	}
+	hs.creator = FindTask((STRPTR)NULL);
+	hs.creator_ud = GetSTDIO();
+	hs.started = 0;
+	hs.ok = 0;
 
 	tp->magic = CC_THR_MAGIC;
-	tp->parent = (struct Process *)FindTask((STRPTR)NULL);
-	tp->parent_sig = sig;
+	tp->hs = &hs;
+	tp->join_sig = -1;
 	tp->start = start_routine;
 	tp->arg = arg;
 	tp->detached = detached;
 	cc_thr_init_cancel(tp);
 
-	ObtainSemaphore(&cc_thr_list_sem);
-	tp->id = cc_thr_next_id++;
-	AddTail(&cc_thr_list, &tp->node);
-	ReleaseSemaphore(&cc_thr_list_sem);
+	Forbid();
+	cc_thr_enlist(tp);
+	id = tp->id;
+	Permit();
 
 	strcpy(name, (STRPTR)"CCPthread");
 
@@ -613,54 +700,98 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 	tags[ti].ti_Tag = TAG_DONE;
 	tags[ti].ti_Data = 0UL;
 
+	/* Visible to the new thread before it starts, as POSIX asks. */
+	*thread = id;
+
 	child = CreateNewProc(tags);
-	if (child == (struct Process *)NULL)
+	if (child != (struct Process *)NULL)
 	{
-		ObtainSemaphore(&cc_thr_list_sem);
-		Remove(&tp->node);
-		ReleaseSemaphore(&cc_thr_list_sem);
-		FreeSignal(sig);
-		FreeMem(tp, sizeof(cc_Thread));
-		return EAGAIN;
+		tp->child = child;
+		child->pr_Task.tc_UserData = (APTR)tp;
+		SetSignal(0UL, SIGF_SINGLE);
+		Signal((struct Task *)child,
+			1UL << child->pr_MsgPort.mp_SigBit);
+		/*
+		 * tp may be freed as soon as the child runs; only hs is safe.
+		 * SIGF_SINGLE also serves semaphores, hence the loop.
+		 */
+		while (!hs.started)
+			Wait(SIGF_SINGLE);
+		SetSignal(0UL, SIGF_SINGLE);
+		if (hs.ok)
+			return 0;
 	}
 
-	tp->child = child;
-	child->pr_Task.tc_UserData = (APTR)tp;
-	Signal((struct Task *)child, 1UL << child->pr_MsgPort.mp_SigBit);
-
-	*thread = tp->id;
-	return 0;
+	/* No process, or it could not join the session and has ended. */
+	Forbid();
+	Remove(&tp->node);
+	Permit();
+	tp->magic = 0UL;
+	FreeMem(tp, sizeof(cc_Thread));
+	return EAGAIN;
 }
 
 int
 pthread_join(pthread_t thread, void **retval)
 {
 	cc_Thread *tp;
-	ULONG mask;
+	struct Task *me;
+	void *result;
+	BYTE sig;
+	int err;
 
+	me = FindTask((STRPTR)NULL);
+	sig = AllocSignal(-1L);
+
+	err = 0;
+	Forbid();
 	tp = cc_thr_find(thread);
 	if (tp == (cc_Thread *)NULL)
-		return ESRCH;
-	if (tp->is_main)
-		return EDEADLK;
-	if (tp->detached)
-		return EINVAL;
-	if (tp->child == (struct Process *)FindTask((STRPTR)NULL))
-		return EDEADLK;
+		err = ESRCH;
+	else if (tp->is_main || tp->child == (struct Process *)me)
+		err = EDEADLK;
+	else if (tp->detached)
+		err = EINVAL;
+	else if (tp->joiner != (struct Task *)NULL && tp->joiner != me)
+		err = EINVAL; /* another thread is joining it */
+	else
+	{
+		/* From here on only this task may free tp. */
+		tp->joiner = me;
+		tp->join_sig = sig;
+	}
+	Permit();
 
-	mask = 1UL << tp->parent_sig;
+	if (err != 0)
+	{
+		if (sig >= 0)
+			FreeSignal(sig);
+		return err;
+	}
+
 	while (!tp->finished)
-		cc_thr_wait_or_break(mask);
+	{
+		if (sig >= 0)
+			cc_thr_wait_or_break(1UL << sig);
+		else
+		{
+			/* All 16 signals of this task are in use. */
+			cc_thr_check_break();
+			Delay(1L);
+		}
+	}
+
+	Forbid();
+	result = tp->result;
+	Remove(&tp->node);
+	Permit();
+	tp->magic = 0UL;
+	FreeMem(tp, sizeof(cc_Thread));
+	if (sig >= 0)
+		FreeSignal(sig);
 
 	if (retval != (void **)NULL)
-		*retval = tp->result;
-
-	ObtainSemaphore(&cc_thr_list_sem);
-	Remove(&tp->node);
-	ReleaseSemaphore(&cc_thr_list_sem);
-	if (tp->parent_sig >= 0)
-		FreeSignal(tp->parent_sig);
-	FreeMem(tp, sizeof(cc_Thread));
+		*retval = result;
 	return 0;
 }
 
@@ -668,72 +799,119 @@ int
 pthread_detach(pthread_t thread)
 {
 	cc_Thread *tp;
+	int err;
 
+	err = 0;
+	Forbid();
 	tp = cc_thr_find(thread);
 	if (tp == (cc_Thread *)NULL)
-		return ESRCH;
-	if (tp->is_main)
-		return EINVAL;
-	if (tp->detached)
-		return EINVAL;
-
-	Forbid();
-	if (tp->finished)
+		err = ESRCH;
+	else if (tp->is_main || tp->detached
+	    || tp->joiner != (struct Task *)NULL)
+		err = EINVAL;
+	else if (tp->finished)
 	{
-		Permit();
-		ObtainSemaphore(&cc_thr_list_sem);
 		Remove(&tp->node);
-		ReleaseSemaphore(&cc_thr_list_sem);
-		if (tp->parent_sig >= 0)
-			FreeSignal(tp->parent_sig);
+		tp->magic = 0UL;
 		FreeMem(tp, sizeof(cc_Thread));
-		return 0;
 	}
-	tp->detached = 1;
+	else
+		tp->detached = 1;
 	Permit();
-	return 0;
+	return err;
 }
 
+/* 1 while any thread besides main has not finished. */
+static LONG
+cc_thr_workers_run(void)
+{
+	cc_Thread *tp;
+	struct Node *n;
+	LONG run;
+
+	run = 0L;
+	Forbid();
+	n = cc_thr_list.lh_Head;
+	while (n->ln_Succ != (struct Node *)NULL && !run)
+	{
+		tp = (cc_Thread *)n;
+		if (!tp->is_main && !tp->finished)
+			run = 1L;
+		n = n->ln_Succ;
+	}
+	Permit();
+	return run;
+}
+
+/*
+ * Main has called pthread_exit.  The threads run code that AmigaDOS unloads
+ * when main's process ends, so main stays until the last one has finished.
+ * That includes detached threads, which take themselves off the list, and
+ * threads that other threads create meanwhile: they are on the list before
+ * their creator can finish.
+ */
+static void
+cc_thr_wait_workers(void)
+{
+	BYTE sig;
+
+	sig = AllocSignal(-1L);
+	Forbid();
+	cc_thr_leave_sig = sig;
+	cc_thr_leaver = FindTask((STRPTR)NULL);
+	Permit();
+
+	while (cc_thr_workers_run())
+	{
+		if (sig >= 0)
+			cc_thr_wait_or_break(1UL << sig);
+		else
+		{
+			/* All 16 signals of this task are in use. */
+			cc_thr_check_break();
+			Delay(1L);
+		}
+	}
+
+	Forbid();
+	cc_thr_leaver = (struct Task *)NULL;
+	Permit();
+	if (sig >= 0)
+		FreeSignal(sig);
+}
+
+/*
+ * A worker ends its own process.  Main ends the program, but as POSIX asks
+ * only after all other threads, and then like exit(0): retval has no taker,
+ * because main cannot be joined.
+ */
 void
 pthread_exit(void *retval)
 {
 	cc_Thread *tp;
-	struct Process *proc;
-	struct Process *parent;
-	BYTE parent_sig;
-	LONG detached;
 
 	tp = cc_thr_current();
+	/* TLS destructors may lock mutexes, which are cancel points. */
+	if (tp != (cc_Thread *)NULL)
+		tp->cancel_state = PTHREAD_CANCEL_DISABLE;
 	if (tp != (cc_Thread *)NULL && !tp->is_main)
 	{
 		cc_geta4();
 		cc_thr_run_tls_dtors(tp);
 		ClearSTDIO();
-		proc = (struct Process *)FindTask((STRPTR)NULL);
-		Forbid();
-		tp->result = retval;
-		tp->finished = 1;
-		detached = tp->detached;
-		parent = tp->parent;
-		parent_sig = tp->parent_sig;
-		if (proc != (struct Process *)NULL)
-			proc->pr_Task.tc_UserData = (APTR)NULL;
-		if (!detached && parent_sig >= 0 && parent != (struct Process *)NULL)
-			Signal((struct Task *)parent, 1UL << parent_sig);
-		Permit();
-		if (detached)
-		{
-			ObtainSemaphore(&cc_thr_list_sem);
-			Remove(&tp->node);
-			ReleaseSemaphore(&cc_thr_list_sem);
-			if (parent_sig >= 0)
-				FreeSignal(parent_sig);
-			FreeMem(tp, sizeof(cc_Thread));
-		}
+		cc_geta4();
+		cc_thr_finish(tp, retval);
 		RemTask((struct Task *)NULL);
 	}
-	if (DOSBase != (struct DosLibrary *)NULL)
-		Exit(0);
+
+	/* Without a cc_Thread no thread was ever created. */
+	if (tp != (cc_Thread *)NULL)
+	{
+		cc_geta4();
+		cc_thr_run_tls_dtors(tp);
+		cc_thr_wait_workers();
+	}
+	exit(0L);
 }
 
 pthread_t
@@ -834,18 +1012,17 @@ int
 pthread_cancel(pthread_t thread)
 {
 	cc_Thread *tp;
+	int err;
 
+	err = 0;
+	Forbid();
 	tp = cc_thr_find(thread);
 	if (tp == (cc_Thread *)NULL)
-		return ESRCH;
-	if (!tp->cancel_inited)
-		return 0;
-
-	ObtainSemaphore(&tp->cancel_sem);
-	if (tp->cancel_sm == CC_THR_RUNNING)
+		err = ESRCH;
+	else if (tp->cancel_sm == CC_THR_RUNNING)
 		tp->cancel_sm = CC_THR_CANCEL_REQUESTED;
-	ReleaseSemaphore(&tp->cancel_sem);
-	return 0;
+	Permit();
+	return err;
 }
 
 void

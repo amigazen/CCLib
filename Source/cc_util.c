@@ -6,13 +6,21 @@
  * cc_util.c - task userdata helpers and ctype classification table
  */
 
+#include <exec/types.h>
+#include <exec/tasks.h>
+#include <exec/memory.h>
 #include <dos/dos.h>
+#include <dos/dosasl.h>
+#include <libraries/configvars.h>
 
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <proto/expansion.h>
 
 #include "private/cc_internal.h"
 #include "cclib_funcs.h"
+
+extern struct ExpansionBase *ExpansionBase; /* StartUp.c */
 
 /* ctype bit flags - must match archive ctype.h macros (type[(X)+1] & mask) */
 #define CC_U 0x01 /* upper */
@@ -64,48 +72,132 @@ UBYTE cc_ctype_tab[257] = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  /* 248..255 */
 };
 
-/*
- * Invoke the session abort hook for Ctrl-C (CRT exit).  Used after Wait()
- * has already cleared SIGBREAKF_CTRL_C from the task's received mask.
- * No-op when abort_func is NULL (ClearAbortFunc / teardown).
- */
+/* Every live session, newest first.  Changed and walked under Forbid(). */
+static cc_task_UserData *cc_sessions;
+
 void
-cc_raise_ctrl_c(void)
+cc_session_add(cc_task_UserData *ud)
+{
+	Forbid();
+	ud->sess_next = cc_sessions;
+	cc_sessions = ud;
+	Permit();
+}
+
+void
+cc_session_remove(cc_task_UserData *ud)
+{
+	cc_task_UserData **pp;
+
+	Forbid();
+	pp = &cc_sessions;
+	while (*pp != (cc_task_UserData *)NULL)
+	{
+		if (*pp == ud)
+		{
+			*pp = ud->sess_next;
+			break;
+		}
+		pp = &(*pp)->sess_next;
+	}
+	Permit();
+}
+
+LONG
+cc_ud_valid(APTR p)
+{
+	cc_task_UserData *ud;
+
+	if (p == (APTR)NULL || ((ULONG)p & 3UL) != 0UL || TypeOfMem(p) == 0UL)
+		return 0L;
+	ud = (cc_task_UserData *)p;
+	return (LONG)(ud->magic == CC_UD_MAGIC && ud->self == ud);
+}
+
+cc_task_UserData *
+cc_get_ud(void)
 {
 	struct Task *t;
 	cc_task_UserData *ud;
 
-	t = FindTask(NULL);
+	t = FindTask((STRPTR)NULL);
 	if (t == (struct Task *)NULL)
-		return;
+		return (cc_task_UserData *)NULL;
+
 	ud = (cc_task_UserData *)t->tc_UserData;
+	if (cc_ud_valid((APTR)ud) && ud->parent == t)
+		return ud;
+
+	/*
+	 * The application is using tc_UserData itself, or this task has no
+	 * session.  A task that died without ClearSTDIO leaves its block on
+	 * the list and exec may hand its address to an unrelated task, so the
+	 * stack bounds must match as well.
+	 */
+	Forbid();
+	ud = cc_sessions;
+	while (ud != (cc_task_UserData *)NULL)
+	{
+		if (ud->parent == t
+		    && ud->sp_lower == t->tc_SPLower
+		    && ud->sp_upper == t->tc_SPUpper)
+			break;
+		ud = ud->sess_next;
+	}
+	Permit();
+	return ud;
+}
+
+void
+cc_lock(cc_task_UserData *ud)
+{
+	if (ud != (cc_task_UserData *)NULL && ud->root->threaded)
+		ObtainSemaphore(&ud->root->lock);
+}
+
+void
+cc_unlock(cc_task_UserData *ud)
+{
+	if (ud != (cc_task_UserData *)NULL && ud->root->threaded)
+		ReleaseSemaphore(&ud->root->lock);
+}
+
+/*
+ * Invoke the session abort hook for Ctrl-C (CRT exit).  Used after Wait()
+ * has already cleared SIGBREAKF_CTRL_C from the task's received mask.
+ * With no hook armed the signal is put back, so the break is not lost.
+ */
+void
+cc_raise_ctrl_c(void)
+{
+	cc_task_UserData *ud;
+
+	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL
 	    || ud->abort_func == (cc_ABORT_FUNC)NULL)
+	{
+		SetSignal(CC_BREAK_ABORT, CC_BREAK_ABORT);
 		return;
+	}
 	(*ud->abort_func)(20L);
 }
 
 /*
- * Shared break poll for LVO entry and the CheckBreak LVO.  Watches
- * CC_BREAK_MASK (Ctrl-C..F).  If abort_func is armed, clears the pending
- * bits and calls abort_func(20).  If disarmed, leaves the bits set and
- * returns them for soft handling.
+ * Shared break poll for the I/O LVOs and the CheckBreak LVO.  If abort_func
+ * is armed, clears the pending bit and calls abort_func(20).  If disarmed,
+ * leaves the bit set and returns it for soft handling.
  */
 ULONG
 cc_poll_break(void)
 {
 	ULONG pending;
-	struct Task *t;
 	cc_task_UserData *ud;
 
-	pending = SetSignal(0L, 0L) & CC_BREAK_MASK;
+	pending = SetSignal(0L, 0L) & CC_BREAK_ABORT;
 	if (pending == 0UL)
 		return 0UL;
 
-	t = FindTask(NULL);
-	if (t == (struct Task *)NULL)
-		return pending;
-	ud = (cc_task_UserData *)t->tc_UserData;
+	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL
 	    || ud->abort_func == (cc_ABORT_FUNC)NULL)
 		return pending;
@@ -116,14 +208,9 @@ cc_poll_break(void)
 }
 
 /*
- * Poll CC_BREAK_MASK and jump to the session abort hook (CRT exit).
- * If abort_func is NULL, leave the signal set so a later SetAbortFunc
- * still sees the break (do not silently eat breaks after ClearAbortFunc).
- * ClearSTDIO nulls abort_func before teardown so this cannot re-enter.
- *
- * Workers must not leave a ThreadPair in tc_UserData across CClib LVOs
- * (clear it before SetupSTDIO); this path assumes UserData is a session
- * or NULL.
+ * If abort_func is NULL the signal stays set, so a later SetAbortFunc still
+ * sees the break.  ClearSTDIO nulls abort_func before teardown so this
+ * cannot re-enter.
  */
 void
 cc_check_break(void)
@@ -152,19 +239,6 @@ void __ASM__ __SAVE_DS__ SignalBreak(
 		SetSignal(mask, mask);
 }
 
-cc_task_UserData *cc_get_ud(void)
-{
-	struct Task *t;
-
-	/* Most LVOs fetch ud on entry - that is the Ctrl-C checkpoint. */
-	cc_check_break();
-
-	t = FindTask(NULL);
-	if (!t)
-		return NULL;
-	return (cc_task_UserData *)t->tc_UserData;
-}
-
 void cc_set_errno(LONG err)
 {
 	cc_task_UserData *ud;
@@ -172,6 +246,65 @@ void cc_set_errno(LONG err)
 	ud = cc_get_ud();
 	if (ud && ud->errno_p)
 		*ud->errno_p = err;
+}
+
+LONG
+cc_errno_from_ioerr(LONG ioerr)
+{
+	switch (ioerr)
+	{
+	case ERROR_NO_FREE_STORE:
+		return CC_ENOMEM;
+	case ERROR_DIR_NOT_FOUND:
+	case ERROR_OBJECT_NOT_FOUND:
+	case ERROR_DEVICE_NOT_MOUNTED:
+	case ERROR_NOT_A_DOS_DISK:
+	case ERROR_NO_DISK:
+		return CC_ENOENT;
+	case ERROR_OBJECT_EXISTS:
+		return CC_EEXIST;
+	case ERROR_OBJECT_IN_USE:
+		return CC_EBUSY;
+	case ERROR_OBJECT_WRONG_TYPE:
+		/* Open() of a directory.  Callers that wanted a directory and
+		 * got a file set ENOTDIR themselves.
+		 */
+		return CC_EISDIR;
+	case ERROR_DISK_WRITE_PROTECTED:
+		return CC_EROFS;
+	case ERROR_RENAME_ACROSS_DEVICES:
+		return CC_EXDEV;
+	case ERROR_DIRECTORY_NOT_EMPTY:
+		return CC_ENOTEMPTY;
+	case ERROR_DISK_FULL:
+		return CC_ENOSPC;
+	case ERROR_DELETE_PROTECTED:
+	case ERROR_WRITE_PROTECTED:
+	case ERROR_READ_PROTECTED:
+		return CC_EACCES;
+	case ERROR_LINE_TOO_LONG:
+		return CC_ENAMETOOLONG;
+	case ERROR_TOO_MANY_LEVELS:
+		return CC_ELOOP;
+	case ERROR_INVALID_COMPONENT_NAME:
+	case ERROR_INVALID_LOCK:
+	case ERROR_ACTION_NOT_KNOWN:
+	case ERROR_SEEK_ERROR:
+	case ERROR_BAD_NUMBER:
+		return CC_EINVAL;
+	case ERROR_BREAK:
+		return CC_EINTR;
+	default:
+		break;
+	}
+	return CC_EIO;
+}
+
+void
+cc_fail_io(LONG ioerr)
+{
+	cc_set_errno(cc_errno_from_ioerr(ioerr));
+	SetIoErr(ioerr);
 }
 
 /*
@@ -250,15 +383,20 @@ cc_panic(LONG code)
 	cc_task_UserData *ud;
 	cc_ABORT_FUNC hook;
 	char cbuf[12];
-	static LONG panicking;
+	struct Task *me;
+	/* Per task: one thread's dump may sleep in Write() while another
+	 * task panics, and that is not a nested panic.
+	 */
+	static struct Task *panicking;
 
-	if (panicking)
+	me = FindTask((STRPTR)NULL);
+	if (panicking == me)
 	{
 		/*
 		 * Nested panic: do not re-enter abort_func.  Clear the latch
 		 * before Exit so the shared library stays reusable.
 		 */
-		panicking = 0;
+		panicking = (struct Task *)NULL;
 		if (DOSBase != (struct DosLibrary *)NULL)
 		{
 			SetIoErr(ERROR_ACTION_NOT_KNOWN);
@@ -266,7 +404,7 @@ cc_panic(LONG code)
 		}
 		return;
 	}
-	panicking = 1;
+	panicking = me;
 
 	/* Secondary result for WHY; primary RC comes from Exit(code). */
 	if (DOSBase != (struct DosLibrary *)NULL)
@@ -277,18 +415,7 @@ cc_panic(LONG code)
 	cc_panic_msg(cbuf);
 	cc_panic_msg((STRPTR)")\n");
 
-	/*
-	 * Resolve ud without cc_get_ud(): that polls Ctrl-C and could
-	 * recurse into abort_func while panicking is still set.
-	 */
-	ud = (cc_task_UserData *)NULL;
-	{
-		struct Task *t;
-
-		t = FindTask((STRPTR)NULL);
-		if (t != (struct Task *)NULL)
-			ud = (cc_task_UserData *)t->tc_UserData;
-	}
+	ud = cc_get_ud();
 
 	hook = (cc_ABORT_FUNC)NULL;
 	if (ud != (cc_task_UserData *)NULL)
@@ -302,7 +429,8 @@ cc_panic(LONG code)
 	}
 
 	/* Drop latch before hook: production exit() never returns. */
-	panicking = 0;
+	if (panicking == me)
+		panicking = (struct Task *)NULL;
 
 	if (hook != (cc_ABORT_FUNC)NULL)
 	{
@@ -333,71 +461,109 @@ LONG cc_get_errno(void)
 	return 0;
 }
 
-/* True if data payload pointer is a node on list (add_head layout). */
-static int
+LONG
+cc_node_linked(cc_list *list, cc_node *n)
+{
+	cc_node *prev;
+
+	prev = n->prev;
+	if (prev == (cc_node *)NULL)
+		return (LONG)(list->first == n);
+	/* A freed or invented block may hold anything here. */
+	if (((ULONG)prev & 1UL) != 0UL || TypeOfMem((APTR)prev) == 0UL)
+		return 0L;
+	return (LONG)(prev->next == n);
+}
+
+void
+cc_quarantine(cc_task_UserData *root, APTR mem, ULONG size, UWORD *pins)
+{
+	cc_SessTab *tab;
+	cc_QuarEnt *q;
+	LONG tries;
+
+	tab = root->tab;
+	tries = 0L;
+	while (tries < CC_QUARANTINE)
+	{
+		q = &tab->quar[tab->qnext];
+		tab->qnext++;
+		if (tab->qnext >= CC_QUARANTINE)
+			tab->qnext = 0L;
+		if (q->mem == (APTR)NULL
+		    || q->pins == (UWORD *)NULL || *q->pins == 0)
+		{
+			if (q->mem != (APTR)NULL)
+				FreeMem(q->mem, q->size);
+			q->mem = mem;
+			q->size = size;
+			q->pins = pins;
+			return;
+		}
+		tries++;
+	}
+	/*
+	 * 64 threads are blocked inside 64 closed streams.  Give up on the
+	 * grace period for this block, or on the memory if it is in use too.
+	 */
+	if (pins == (UWORD *)NULL || *pins == 0)
+		FreeMem(mem, size);
+}
+
+/*
+ * Constant-time check that data is a payload on list (add_head layout).
+ * Call with the session lock held.
+ */
+static LONG
 cc_list_has_data(cc_list *list, APTR data)
 {
 	cc_node *n;
 
-	if (list == (cc_list *)NULL || data == (APTR)NULL)
-		return 0;
-	n = list->first;
-	while (n != (cc_node *)NULL)
-	{
-		if ((APTR)(n + 1) == data)
-			return 1;
-		n = n->next;
-	}
-	return 0;
+	if (data == (APTR)NULL || ((ULONG)data & 1UL) != 0UL)
+		return 0L;
+	n = ((cc_node *)data) - 1;
+	if (TypeOfMem((APTR)n) == 0UL || TypeOfMem(data) == 0UL)
+		return 0L;
+	return cc_node_linked(list, n);
 }
 
-/*
- * Resolve an open() fd (pointer-as-capability) against OpenFiles.
- * Sentinels (-1/0) -> EBADF.  Forged/stale pointers -> panic then EBADF.
- */
-cc_FileDesc *
-cc_fd_from_list(cc_task_UserData *ud, LONG fd)
-{
-	cc_FileDesc *desc;
-
-	if (ud == (cc_task_UserData *)NULL || fd == 0L || fd == -1L)
-	{
-		cc_set_errno(CC_EBADF);
-		return (cc_FileDesc *)NULL;
-	}
-	desc = (cc_FileDesc *)fd;
-	if (!cc_list_has_data(&ud->OpenFiles, (APTR)desc)
-	    || desc->magic != CC_FD_MAGIC)
-	{
-		cc_set_errno(CC_EBADF);
-		cc_panic(20L);
-		return (cc_FileDesc *)NULL;
-	}
-	return desc;
-}
-
-/*
- * Resolve a FILE* against StreamFiles.  NULL -> EINVAL.
- * Forged/stale streams -> panic then EBADF.
- */
 cc_FILE *
-cc_file_from_list(cc_task_UserData *ud, APTR stream)
+cc_file_enter(cc_task_UserData *ud, APTR stream)
 {
+	cc_task_UserData *root;
 	cc_FILE *fp;
+	LONG ok;
 
-	if (ud == (cc_task_UserData *)NULL)
+	if (ud == (cc_task_UserData *)NULL || stream == (APTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
 		return (cc_FILE *)NULL;
 	}
-	if (stream == (APTR)NULL)
-	{
-		cc_set_errno(CC_EINVAL);
-		return (cc_FILE *)NULL;
-	}
+	root = ud->root;
 	fp = (cc_FILE *)stream;
-	if (!cc_list_has_data(&ud->StreamFiles, (APTR)fp)
-	    || fp->magic != CC_FP_MAGIC)
+
+	cc_lock(ud);
+	ok = cc_list_has_data(&root->StreamFiles, stream);
+	if (ok && fp->magic != CC_FP_MAGIC)
+		ok = 0L;
+	if (ok)
+		fp->pins++;
+	cc_unlock(ud);
+
+	if (ok && root->threaded)
+	{
+		ObtainSemaphore(&fp->lock);
+		/* Another thread may have closed it while we waited. */
+		if (fp->magic != CC_FP_MAGIC)
+		{
+			ReleaseSemaphore(&fp->lock);
+			cc_lock(ud);
+			fp->pins--;
+			cc_unlock(ud);
+			ok = 0L;
+		}
+	}
+	if (!ok)
 	{
 		cc_set_errno(CC_EBADF);
 		cc_panic(20L);
@@ -406,14 +572,31 @@ cc_file_from_list(cc_task_UserData *ud, APTR stream)
 	return fp;
 }
 
+void
+cc_file_leave(cc_task_UserData *ud, cc_FILE *fp)
+{
+	if (ud->root->threaded)
+		ReleaseSemaphore(&fp->lock);
+	/* The block cannot be freed before this count drops. */
+	cc_lock(ud);
+	fp->pins--;
+	cc_unlock(ud);
+
+	if (ud->late_panic)
+	{
+		ud->late_panic = 0;
+		cc_panic(20L);
+	}
+}
+
 /*
- * Resolve a DIR* against ud->open_dirs.  NULL -> EBADF (soft).
- * Forged/stale cookies -> panic then EBADF.
+ * Resolve a DIR* against the program's open_dirs.  NULL -> EBADF (soft).
+ * Forged/stale cookies -> panic then EBADF.  A linear walk: the list is
+ * singly linked and rarely longer than the depth of a directory tree.
  */
 cc_DIR *
 cc_dir_from_list(cc_task_UserData *ud, APTR dirp)
 {
-	cc_DIR *dir;
 	cc_DIR *p;
 
 	if (ud == (cc_task_UserData *)NULL)
@@ -426,68 +609,129 @@ cc_dir_from_list(cc_task_UserData *ud, APTR dirp)
 		cc_set_errno(CC_EBADF);
 		return (cc_DIR *)NULL;
 	}
-	dir = (cc_DIR *)dirp;
-	p = (cc_DIR *)ud->open_dirs;
-	while (p != (cc_DIR *)NULL)
-	{
-		if (p == dir)
-		{
-			if (dir->magic != CC_DIR_MAGIC)
-			{
-				cc_set_errno(CC_EBADF);
-				cc_panic(20L);
-				return (cc_DIR *)NULL;
-			}
-			return dir;
-		}
+	cc_lock(ud);
+	p = (cc_DIR *)ud->root->open_dirs;
+	while (p != (cc_DIR *)NULL && p != (cc_DIR *)dirp)
 		p = p->next;
+	if (p != (cc_DIR *)NULL && p->magic != CC_DIR_MAGIC)
+		p = (cc_DIR *)NULL;
+	cc_unlock(ud);
+	if (p == (cc_DIR *)NULL)
+	{
+		cc_set_errno(CC_EBADF);
+		cc_panic(20L);
 	}
-	cc_set_errno(CC_EBADF);
-	cc_panic(20L);
-	return (cc_DIR *)NULL;
+	return p;
 }
 
 /*
- * malloc user pointer -> MemBlk if that arena is on ud->RAM.
+ * malloc user pointer -> MemBlk if that arena is on the program's RAM list.
  * Layout: [cc_MemBlk][ULONG nbytes][user...].
+ *
+ * Constant time.  free() unlinks a block and clears its links before the
+ * memory goes back to the pool, so a second free() of the same pointer
+ * finds either NULL links with another block at the head, or pool
+ * bookkeeping whose "previous" does not point back here.
  */
 cc_MemBlk *
 cc_blk_from_malloc_ptr(cc_task_UserData *ud, APTR ptr)
 {
 	ULONG *hdr;
 	cc_MemBlk *blk;
-	cc_node *n;
 
-	if (ud == (cc_task_UserData *)NULL || ptr == (APTR)NULL)
+	if (ud == (cc_task_UserData *)NULL || ptr == (APTR)NULL
+	    || ((ULONG)ptr & 3UL) != 0UL)
 		return (cc_MemBlk *)NULL;
 
 	hdr = ((ULONG *)ptr) - 1;
 	blk = ((cc_MemBlk *)hdr) - 1;
-	n = ud->RAM.first;
-	while (n != (cc_node *)NULL)
-	{
-		if (n == &blk->n)
-			return blk;
-		n = n->next;
-	}
-	return (cc_MemBlk *)NULL;
+	if (TypeOfMem((APTR)blk) == 0UL || TypeOfMem((APTR)hdr) == 0UL)
+		return (cc_MemBlk *)NULL;
+	if (!cc_node_linked(&ud->root->RAM, &blk->n))
+		return (cc_MemBlk *)NULL;
+	return blk;
 }
 
 LONG
-cc_str_mapped(STRPTR s)
+cc_addr_readable(APTR p)
 {
-	LONG n;
+	struct ConfigDev *cd;
+	ULONG a;
+	ULONG base;
+	LONG ok;
 
-	if (TypeOfMem((APTR)s) == 0UL)
+	if (TypeOfMem(p) != 0UL)
+		return 1L;
+
+	/*
+	 * TypeOfMem() only knows memory on exec's free lists.  A string
+	 * constant in a ROM module or a buffer on a graphics card is just as
+	 * readable.  A PCI card whose bridge library adds no ConfigDev is
+	 * still refused.
+	 */
+	a = (ULONG)p;
+	if (a >= 0x00F00000UL && a <= 0x00FFFFFFUL)
+		return 1L;
+	if (a >= 0x00E00000UL && a <= 0x00E7FFFFUL)
+		return 1L;
+	if (ExpansionBase == (struct ExpansionBase *)NULL)
+		return 0L;
+
+	ok = 0L;
+	Forbid();
+	cd = FindConfigDev((struct ConfigDev *)NULL, -1L, -1L);
+	while (cd != (struct ConfigDev *)NULL)
+	{
+		base = (ULONG)cd->cd_BoardAddr;
+		if ((cd->cd_Flags & CDF_SHUTUP) == 0
+		    && base != 0UL && a >= base
+		    && a - base < (ULONG)cd->cd_BoardSize)
+		{
+			ok = 1L;
+			break;
+		}
+		cd = FindConfigDev(cd, -1L, -1L);
+	}
+	Permit();
+	return ok;
+}
+
+LONG
+cc_str_measure(STRPTR s, ULONG max)
+{
+	UBYTE *p;
+	ULONG n;
+	ULONG room;
+
+	p = (UBYTE *)s;
+	n = 0UL;
+	while (n < max)
+	{
+		if (!cc_addr_readable((APTR)p))
+			return -1L;
+		/* No memory region ends inside a 4 KB page. */
+		room = 4096UL - ((ULONG)p & 4095UL);
+		while (room > 0UL && n < max)
+		{
+			if (*p == 0)
+				return (LONG)n;
+			p++;
+			n++;
+			room--;
+		}
+	}
+	return (LONG)n;
+}
+
+static LONG
+cc_str_check(STRPTR s, ULONG max)
+{
+	if (s == (STRPTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
 		return 0L;
 	}
-	n = 0L;
-	while (n < CC_STR_PROBE && s[n] != '\0')
-		n++;
-	if (n == CC_STR_PROBE && s[n] != '\0')
+	if (cc_str_measure(s, max) < 0L)
 	{
 		cc_set_errno(CC_EINVAL);
 		cc_panic(20L);
@@ -497,21 +741,44 @@ cc_str_mapped(STRPTR s)
 }
 
 LONG
+cc_str_mapped(STRPTR s)
+{
+	return cc_str_check(s, 0x7FFFFFFFUL);
+}
+
+LONG
 cc_str_arg(STRPTR s)
 {
-	if (s == (STRPTR)NULL)
-	{
-		cc_set_errno(CC_EINVAL);
+	return cc_str_check(s, 0x7FFFFFFFUL);
+}
+
+LONG
+cc_strn_arg(STRPTR s, ULONG n)
+{
+	return cc_str_check(s, n);
+}
+
+LONG
+cc_buf_ok(APTR p, ULONG n)
+{
+	ULONG last;
+
+	if (!cc_addr_readable(p))
 		return 0L;
+	if (n > 1UL)
+	{
+		last = (ULONG)p + (n - 1UL);
+		/* A length that wraps the address space is not a buffer. */
+		if (last < (ULONG)p || !cc_addr_readable((APTR)last))
+			return 0L;
 	}
-	return cc_str_mapped(s);
+	return 1L;
 }
 
 LONG
 cc_buf_mapped(APTR p, ULONG n)
 {
-	if (TypeOfMem(p) == 0UL
-	    || (n > 1UL && TypeOfMem((APTR)((UBYTE *)p + (n - 1UL))) == 0UL))
+	if (!cc_buf_ok(p, n))
 	{
 		cc_set_errno(CC_EINVAL);
 		cc_panic(20L);

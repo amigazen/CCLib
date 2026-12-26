@@ -5,8 +5,8 @@
 /*
  * conv.c - numeric and case conversion LVOs for cclib.library
  *
- * atof uses mathieeedoubbas via the task's SetupSTDIO mathbase when present.
- * Fallback builds IEEE bits with integer math only (no C `double` ops / sc.lib).
+ * atof and strtod build the IEEE bits with integer arithmetic only: no C
+ * `double` operations (sc.lib), and no mathbase needed.
  */
 
 #include <exec/types.h>
@@ -15,7 +15,6 @@
 #include <proto/exec.h>
 
 #include "private/cc_internal.h"
-#include "private/cc_ieee.h"
 #include "cclib_funcs.h"
 
 static STRPTR cc_skip_space(STRPTR s)
@@ -46,180 +45,260 @@ static DOUBLE cc_dp_zero(void)
 }
 
 /*
- * Fallback when mathbase is NULL: mag * 10^(-scale10) as IEEE bits.
+ * Decimal to double.  The number is held as an integer of 16-bit limbs, the
+ * lowest first, so nothing overflows or is rounded on the way; the result is
+ * rounded once, to nearest or even.  Doing this with IEEEDPMul/Div went wrong
+ * near the limits: 0.001e310 became infinity, 1000e-310 zero and 0e400 NaN.
+ *
+ * CC_DEC_DIGITS significant digits count.  Of the others only whether one is
+ * not 0 is used, which matters if the first ones lie just between two doubles.
+ *
+ * CC_DEC_LIMBS: 40 digits take 9 limbs.  The largest power of 10 to divide by
+ * is 365 (see the range check), for which 81 limbs are put below them.
+ * Multiplying ends below 10^310, which takes 65.
  */
-static DOUBLE cc_mag_scale_to_dp(ULONG mag, LONG scale10, LONG sign)
+#define CC_DEC_DIGITS 40L
+#define CC_DEC_LIMBS 96
+
+/* big = big * m + add, for m up to 10000.  Returns the new length. */
+static LONG cc_big_mul(UWORD *big, LONG n, ULONG m, ULONG add)
 {
-	ULONG m;
-	LONG exp2;
-	ULONG frac_hi;
-	ULONG frac_lo;
-	ULONG hi;
-	ULONG lo;
+	ULONG t;
 	LONG i;
 
-	if (mag == 0)
-		return cc_dp_zero();
-
-	m = mag;
-	exp2 = 0;
-
-	{
-		ULONG hi64;
-		ULONG lo64;
-		LONG lz;
-
-		hi64 = m;
-		lo64 = 0;
-		lz = 0;
-		while (hi64 < 0x80000000UL) {
-			hi64 <<= 1;
-			lz++;
-		}
-		exp2 = 31 - lz;
-
-		i = 0;
-		while (i < scale10) {
-			ULONG q0, q1, rem;
-			ULONG n0 = hi64;
-			ULONG n1 = lo64;
-			ULONG mid, qmid, rmid, loh, qloh;
-
-			rem = n0 % 10UL;
-			q0 = n0 / 10UL;
-			mid = (rem << 16) | (n1 >> 16);
-			qmid = mid / 10UL;
-			rmid = mid % 10UL;
-			loh = (rmid << 16) | (n1 & 0xFFFFUL);
-			qloh = loh / 10UL;
-			q1 = (qmid << 16) | qloh;
-			hi64 = q0;
-			lo64 = q1;
-			i++;
-			while (hi64 < 0x80000000UL && (hi64 | lo64) != 0) {
-				hi64 = (hi64 << 1) | (lo64 >> 31);
-				lo64 <<= 1;
-				exp2--;
-			}
-		}
-
-		if (hi64 == 0 && lo64 == 0)
-			return cc_dp_zero();
-
-		{
-			LONG bexp;
-
-			bexp = exp2 + 1023;
-			if (bexp <= 0)
-				return cc_dp_zero();
-			if (bexp >= 2047)
-				return cc_dp_words(sign ? 0xFFF00000UL : 0x7FF00000UL, 0);
-
-			frac_hi = (hi64 >> 11) & 0x000FFFFFUL;
-			frac_lo = (hi64 << 21) | (lo64 >> 11);
-			hi = ((ULONG)sign << 31) | ((ULONG)bexp << 20) | frac_hi;
-			lo = frac_lo;
-			return cc_dp_words(hi, lo);
-		}
+	t = add;
+	for (i = 0L; i < n; i++) {
+		t += (ULONG)big[i] * m;
+		big[i] = (UWORD)(t & 0xFFFFUL);
+		t >>= 16;
 	}
+	if (t != 0UL)
+		big[n++] = (UWORD)t;
+	return n;
 }
 
-static DOUBLE cc_atof_bits(STRPTR s)
+/* big = big / d, for d up to 10000.  Returns the remainder. */
+static ULONG cc_big_div(UWORD *big, LONG *np, ULONG d)
 {
-	STRPTR p;
-	LONG sign;
-	ULONG ipart;
-	ULONG fpart;
-	LONG fdigits;
-	LONG digit;
-	LONG any;
-	LONG k;
-	ULONG numer;
+	ULONG t;
+	ULONG q;
 	LONG i;
 
+	t = 0UL;
+	for (i = *np - 1L; i >= 0L; i--) {
+		t = (t << 16) | (ULONG)big[i];
+		q = t / d;
+		t -= q * d;
+		big[i] = (UWORD)q;
+	}
+	while (*np > 0L && big[*np - 1L] == 0)
+		(*np)--;
+	return t;
+}
+
+/*
+ * *end: the first character not used, s if there is no number.
+ * *range: 1 if the number is too large (the result is infinity) or so small
+ * that it became 0.  Smaller than DBL_MIN is not an error in itself.
+ */
+static DOUBLE cc_dec_to_dp(STRPTR s, STRPTR *end, LONG *range)
+{
+	UWORD big[CC_DEC_LIMBS];
+	STRPTR p;
+	STRPTR q;
+	ULONG sign;
+	ULONG hi;
+	ULONG lo;
+	ULONG half;
+	LONG n;
+	LONG nd;
+	LONG exp10;
+	LONG expv;
+	LONG exp2;
+	LONG bits;
+	LONG keep;
+	LONG limbs;
+	LONG any;
+	LONG dot;
+	LONG rest;
+	LONG i;
+
+	*end = s;
+	*range = 0L;
 	if (s == (STRPTR)NULL)
 		return cc_dp_zero();
 
 	p = cc_skip_space(s);
-	sign = 0;
+	sign = 0UL;
 	if (*p == '-') {
-		sign = 1;
+		sign = 0x80000000UL;
 		p++;
-	} else if (*p == '+') {
+	} else if (*p == '+')
 		p++;
-	}
 
-	ipart = 0;
-	any = 0;
-	while (*p >= '0' && *p <= '9') {
-		digit = (LONG)(*p - '0');
-		ipart = ipart * 10UL + (ULONG)digit;
-		any = 1;
-		p++;
-	}
-
-	fpart = 0;
-	fdigits = 0;
-	if (*p == '.') {
-		p++;
-		while (*p >= '0' && *p <= '9') {
-			digit = (LONG)(*p - '0');
-			if (fdigits < 9) {
-				fpart = fpart * 10UL + (ULONG)digit;
-				fdigits++;
+	/* The number is big * 10^exp10, and a little more if rest is set. */
+	n = 0L;
+	nd = 0L;
+	exp10 = 0L;
+	any = 0L;
+	dot = 0L;
+	rest = 0L;
+	for (;;) {
+		if (*p == '.' && !dot)
+			dot = 1L;
+		else if (*p >= '0' && *p <= '9') {
+			any = 1L;
+			if (nd < CC_DEC_DIGITS) {
+				if (nd > 0L || *p != '0') {
+					n = cc_big_mul(big, n, 10UL,
+						(ULONG)(*p - '0'));
+					nd++;
+				}
+				if (dot)
+					exp10--;
+			} else {
+				if (*p != '0')
+					rest = 1L;
+				if (!dot)
+					exp10++;
 			}
-			any = 1;
-			p++;
-		}
-	}
-
-	if ((*p == 'e' || *p == 'E') && any) {
-		LONG esign;
-		LONG expv;
-
+		} else
+			break;
 		p++;
-		esign = 1;
-		if (*p == '-') {
-			esign = -1;
-			p++;
-		} else if (*p == '+') {
-			p++;
-		}
-		expv = 0;
-		while (*p >= '0' && *p <= '9') {
-			expv = expv * 10 + (LONG)(*p - '0');
-			p++;
-			any = 1;
-		}
-		if (esign < 0)
-			fdigits += expv;
-		else {
-			k = 0;
-			while (k < expv && ipart < 429496729UL) {
-				ipart = ipart * 10UL;
-				k++;
-			}
-		}
 	}
-
 	if (!any)
 		return cc_dp_zero();
 
-	numer = ipart;
-	i = 0;
-	while (i < fdigits && numer <= 429496729UL) {
-		numer = numer * 10UL;
-		i++;
+	/*
+	 * An e belongs to the number only if digits follow: "1e" and "1e+"
+	 * are the number 1, and *end is the address of the e.
+	 */
+	if (*p == 'e' || *p == 'E') {
+		q = p + 1;
+		if (*q == '-' || *q == '+')
+			q++;
+		if (*q >= '0' && *q <= '9') {
+			expv = 0L;
+			while (*q >= '0' && *q <= '9') {
+				if (expv < 100000000L)
+					expv = expv * 10L + (LONG)(*q - '0');
+				q++;
+			}
+			if (p[1] == '-')
+				exp10 -= expv;
+			else
+				exp10 += expv;
+			p = q;
+		}
 	}
-	numer = numer + fpart;
+	*end = p;
 
-	return cc_mag_scale_to_dp(numer, fdigits, sign);
+	if (nd == 0L)
+		return cc_dp_words(sign, 0UL);
+
+	/* The number is below 10^(nd + exp10), and at least a tenth of it. */
+	if (nd + exp10 > 310L) {
+		*range = 1L;
+		return cc_dp_words(sign | 0x7FF00000UL, 0UL);
+	}
+	if (nd + exp10 < -325L) {
+		*range = 1L;
+		return cc_dp_words(sign, 0UL);
+	}
+
+	limbs = 0L;
+	while (exp10 >= 4L) {
+		n = cc_big_mul(big, n, 10000UL, 0UL);
+		exp10 -= 4L;
+	}
+	while (exp10 > 0L) {
+		n = cc_big_mul(big, n, 10UL, 0UL);
+		exp10--;
+	}
+	if (exp10 < 0L) {
+		/*
+		 * Shift left first, so that at least 64 bits are left after
+		 * the division: a power of 10 takes less than 10/3 bits.
+		 */
+		limbs = (-exp10 * 10L / 3L + 64L) / 16L + 1L;
+		for (i = n - 1L; i >= 0L; i--)
+			big[i + limbs] = big[i];
+		for (i = 0L; i < limbs; i++)
+			big[i] = 0;
+		n += limbs;
+		while (exp10 <= -4L) {
+			if (cc_big_div(big, &n, 10000UL) != 0UL)
+				rest = 1L;
+			exp10 += 4L;
+		}
+		while (exp10 < 0L) {
+			if (cc_big_div(big, &n, 10UL) != 0UL)
+				rest = 1L;
+			exp10++;
+		}
+	}
+
+	/* exp2: the highest bit is worth 2^exp2. */
+	bits = n * 16L;
+	while ((big[(bits - 1L) >> 4] & (1UL << ((bits - 1L) & 15L))) == 0)
+		bits--;
+	exp2 = bits - 1L - limbs * 16L;
+
+	/* 53 bits fit, fewer below 2^-1022, where the exponent stays put. */
+	keep = 53L;
+	if (exp2 < -1022L)
+		keep = exp2 + 1075L;
+	if (exp2 > 1023L) {
+		*range = 1L;
+		return cc_dp_words(sign | 0x7FF00000UL, 0UL);
+	}
+	if (keep < 0L) {
+		*range = 1L;
+		return cc_dp_words(sign, 0UL);
+	}
+
+	hi = 0UL;
+	lo = 0UL;
+	i = bits - 1L;
+	while (keep > 0L) {
+		hi = (hi << 1) | (lo >> 31);
+		lo <<= 1;
+		if (i >= 0L && (big[i >> 4] & (1UL << (i & 15L))) != 0)
+			lo |= 1UL;
+		i--;
+		keep--;
+	}
+
+	/* i is the first bit left out: half of the last one kept. */
+	half = 0UL;
+	if (i >= 0L && (big[i >> 4] & (1UL << (i & 15L))) != 0)
+		half = 1UL;
+	i--;
+	while (!rest && i >= 0L) {
+		if ((big[i >> 4] & (1UL << (i & 15L))) != 0)
+			rest = 1L;
+		i--;
+	}
+	if (half && (rest || (lo & 1UL) != 0UL)) {
+		lo++;
+		if (lo == 0UL)
+			hi++;
+	}
+
+	/*
+	 * The highest of 53 bits is not stored but adds 1 to the exponent
+	 * field, as does a carry out of them.  A carry may give infinity.
+	 */
+	if (exp2 >= -1022L)
+		hi += (ULONG)(exp2 + 1022L) << 20;
+	if (hi >= 0x7FF00000UL || (hi | lo) == 0UL)
+		*range = 1L;
+	return cc_dp_words(sign | hi, lo);
 }
 
 LONG __ASM__ __SAVE_DS__ atoi(
 	__REG__(a0, STRPTR s))
 {
-	cc_check_break();
 	return atol(s);
 }
 
@@ -231,7 +310,6 @@ LONG __ASM__ __SAVE_DS__ atol(
 	LONG n;
 	LONG digit;
 	LONG any;
-	cc_check_break();
 
 	if (s == (STRPTR)NULL)
 		return 0;
@@ -264,13 +342,10 @@ LONG __ASM__ __SAVE_DS__ atol(
 DOUBLE __ASM__ __SAVE_DS__ atof(
 	__REG__(a0, STRPTR s))
 {
-	APTR base;
-	cc_check_break();
+	STRPTR end;
+	LONG range;
 
-	base = cc_get_mathbase();
-	if (base != (APTR)NULL)
-		return cc_atof_ieee(base, s);
-	return cc_atof_bits(s);
+	return cc_dec_to_dp(s, &end, &range);
 }
 
 void __ASM__ __SAVE_DS__ ltoa(
@@ -282,7 +357,6 @@ void __ASM__ __SAVE_DS__ ltoa(
 	LONG j;
 	LONG v;
 	LONG neg;
-	cc_check_break();
 
 	if (s == (STRPTR)NULL)
 		return;
@@ -340,7 +414,6 @@ void __ASM__ __SAVE_DS__ stoa(
 	__REG__(a0, STRPTR s))
 {
 	SHORT sn;
-	cc_check_break();
 
 	sn = (SHORT)n;
 	ltoa((LONG)sn, s);
@@ -349,105 +422,90 @@ void __ASM__ __SAVE_DS__ stoa(
 LONG __ASM__ __SAVE_DS__ toupper(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_toupper_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ tolower(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_tolower_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isalnum(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isalnum_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isalpha(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isalpha_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ iscntrl(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_iscntrl_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isdigit(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isdigit_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isgraph(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isgraph_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ islower(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_islower_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isprint(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isprint_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ ispunct(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_ispunct_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isspace(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isspace_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isupper(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isupper_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isxdigit(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isxdigit_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isblank(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isblank_ch(cc_get_ud(), c);
 }
 
 LONG __ASM__ __SAVE_DS__ isascii(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isascii_ch(c);
 }
 
@@ -573,7 +631,6 @@ LONG __ASM__ __SAVE_DS__ strtol(
 	LONG any;
 	LONG neg;
 	LONG v;
-	cc_check_break();
 
 	cc_parse_ulong(s, base, &acc, &end, &ov, &any, &neg);
 
@@ -616,7 +673,6 @@ ULONG __ASM__ __SAVE_DS__ strtoul(
 	LONG ov;
 	LONG any;
 	LONG neg;
-	cc_check_break();
 
 	cc_parse_ulong(s, base, &acc, &end, &ov, &any, &neg);
 
@@ -641,61 +697,16 @@ DOUBLE __ASM__ __SAVE_DS__ strtod(
 	__REG__(a0, STRPTR s),
 	__REG__(a1, STRPTR * endp))
 {
-	STRPTR p;
-	STRPTR start;
-	LONG any;
+	STRPTR end;
+	LONG range;
 	DOUBLE v;
-	APTR base;
-	cc_check_break();
 
-	if (s == (STRPTR)NULL) {
-		if (endp != (STRPTR *)NULL)
-			*endp = s;
-		return cc_dp_zero();
-	}
-
-	/*
-	 * Walk the same shape as atof to place endptr, then convert via
-	 * the existing IEEE/bit parsers on the original string.
-	 */
-	p = cc_skip_space(s);
-	start = p;
-	any = 0;
-	if (*p == '-' || *p == '+')
-		p++;
-	while (*p >= '0' && *p <= '9') {
-		any = 1;
-		p++;
-	}
-	if (*p == '.') {
-		p++;
-		while (*p >= '0' && *p <= '9') {
-			any = 1;
-			p++;
-		}
-	}
-	if ((*p == 'e' || *p == 'E') && any) {
-		p++;
-		if (*p == '-' || *p == '+')
-			p++;
-		while (*p >= '0' && *p <= '9') {
-			any = 1;
-			p++;
-		}
-	}
-
+	/* HUGE_VAL is infinity in the math.h of the Amiga compilers. */
+	v = cc_dec_to_dp(s, &end, &range);
+	if (range)
+		cc_set_errno(CC_ERANGE);
 	if (endp != (STRPTR *)NULL)
-		*endp = any ? p : s;
-
-	if (!any)
-		return cc_dp_zero();
-
-	(void)start;
-	base = cc_get_mathbase();
-	if (base != (APTR)NULL)
-		v = cc_atof_ieee(base, s);
-	else
-		v = cc_atof_bits(s);
+		*endp = end;
 	return v;
 }
 
@@ -703,7 +714,6 @@ LONG __ASM__ __SAVE_DS__ atoll(
 	__REG__(a0, STRPTR s))
 {
 	/* 32-bit Amiga: atoll is an alias of strtol(..., 10). */
-	cc_check_break();
 
 	return strtol(s, (APTR)NULL, 10L);
 }
@@ -907,7 +917,6 @@ void __ASM__ __SAVE_DS__ strtoull(
 			uint32 lo;
 		} w;
 	} u;
-	cc_check_break();
 
 	r = (uint64 *)result;
 	if (r == (uint64 *)NULL)
@@ -964,7 +973,6 @@ void __ASM__ __SAVE_DS__ strtoll(
 			uint32 lo;
 		} w;
 	} u;
-	cc_check_break();
 
 	r = (int64 *)result;
 	if (r == (int64 *)NULL)
@@ -1020,7 +1028,6 @@ void __ASM__ __SAVE_DS__ srand(
 	__REG__(d0, ULONG seed))
 {
 	cc_task_UserData *ud;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -1032,7 +1039,6 @@ LONG __ASM__ __SAVE_DS__ rand(void)
 {
 	cc_task_UserData *ud;
 	ULONG s;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -1085,7 +1091,7 @@ void __ASM__ __SAVE_DS__ cc_div(
 	LONG rem;
 
 	r = (div_t *)result;
-	cc_check_break();
+
 	if (r == (div_t *)NULL)
 		return;
 	cc_div_body(numer, denom, &q, &rem);
@@ -1103,7 +1109,7 @@ void __ASM__ __SAVE_DS__ cc_ldiv(
 	LONG rem;
 
 	r = (ldiv_t *)result;
-	cc_check_break();
+
 	if (r == (ldiv_t *)NULL)
 		return;
 	cc_div_body(numer, denom, &q, &rem);
@@ -1118,7 +1124,6 @@ LONG __ASM__ __SAVE_DS__ cc_abs(
 	 * FuncTab uses cc_abs: stdlib.h #define abs(X) would break a symbol
 	 * named abs if that header is ever pulled into library TUs.
 	 */
-	cc_check_break();
 	if (n < 0L)
 	{
 		if (n == (LONG)0x80000000L)
@@ -1131,7 +1136,6 @@ LONG __ASM__ __SAVE_DS__ cc_abs(
 LONG __ASM__ __SAVE_DS__ labs(
 	__REG__(d0, LONG n))
 {
-	cc_check_break();
 	if (n < 0L) {
 		if (n == (LONG)0x80000000L)
 			return n;

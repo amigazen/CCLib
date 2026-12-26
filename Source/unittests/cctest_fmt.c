@@ -12,6 +12,52 @@
 #include <errno.h>
 #include "cctest_util.h"
 
+/* Strings longer than the 1024 bytes that validation once stopped at. */
+static void
+ct_fmt_long(void)
+{
+	char *src;
+	char *dst;
+	char raw[4];
+	char out[16];
+	LONG n;
+
+	src = (char *)malloc(5000UL);
+	dst = (char *)malloc(5000UL);
+	if (src != (char *)NULL && dst != (char *)NULL)
+	{
+		memset((APTR)src, 'L', 4000);
+		src[4000] = '\0';
+		ct_install_panic_hook();
+		n = sprintf(dst, (STRPTR)"%s", (STRPTR)src);
+		ct_check_true((STRPTR)"fmt", (STRPTR)"sprintf_s_4000",
+			(STRPTR)"sprintf %%s of 4000 characters",
+			(STRPTR)"a long terminated string must be copied whole, without panic",
+			n == 4000L && strcmp(dst, src) == 0 && ct_panic_hits == 0L);
+		dst[0] = '\0';
+		(void)strcpy(dst, src);
+		ct_check_true((STRPTR)"fmt", (STRPTR)"strcpy_4000",
+			(STRPTR)"strcpy and strlen of 4000 characters",
+			(STRPTR)"string functions must have no length limit",
+			strlen(dst) == 4000L && ct_panic_hits == 0L);
+		ct_restore_panic_hook();
+	}
+	if (src != (char *)NULL)
+		free(src);
+	if (dst != (char *)NULL)
+		free(dst);
+
+	raw[0] = 'a';
+	raw[1] = 'b';
+	raw[2] = 'c';
+	raw[3] = 'd';
+	n = sprintf(out, (STRPTR)"%.3s", (STRPTR)raw);
+	ct_check_true((STRPTR)"fmt", (STRPTR)"sprintf_prec_unterminated",
+		(STRPTR)"sprintf %%.3s of an array without NUL",
+		(STRPTR)"a precision must bound the read",
+		n == 3L && strcmp(out, (STRPTR)"abc") == 0);
+}
+
 void
 ct_suite_fmt(void)
 {
@@ -910,4 +956,6 @@ ct_suite_fmt(void)
 			(void)fclose(tfp);
 		}
 	}
+
+	ct_fmt_long();
 }

@@ -7,7 +7,8 @@
  *
  * Built on dos Examine / ExNext (same stack as historic scdir, but returns
  * a reusable DIR handle instead of a single task-global AnchorPath).
- * DIR* is a session capability: membership on ud->open_dirs + magic.
+ * DIR* is a session capability: membership on root->open_dirs + magic.
+ * The list belongs to the program; one DIR is for one thread at a time.
  */
 
 #include <exec/types.h>
@@ -21,30 +22,29 @@
 #include "private/cc_internal.h"
 #include "cclib_funcs.h"
 
-static void
-cc_dir_unlink(cc_task_UserData *ud, cc_DIR *dir)
+/* Session lock held.  True if dir was on the list. */
+static LONG
+cc_dir_unlink(cc_task_UserData *root, cc_DIR *dir)
 {
 	cc_DIR *p;
 	cc_DIR *prev;
 
-	if (ud == (cc_task_UserData *)NULL || dir == (cc_DIR *)NULL)
-		return;
-
 	prev = (cc_DIR *)NULL;
-	p = (cc_DIR *)ud->open_dirs;
+	p = (cc_DIR *)root->open_dirs;
 	while (p != (cc_DIR *)NULL)
 	{
 		if (p == dir)
 		{
 			if (prev == (cc_DIR *)NULL)
-				ud->open_dirs = (APTR)p->next;
+				root->open_dirs = (APTR)p->next;
 			else
 				prev->next = p->next;
-			return;
+			return 1L;
 		}
 		prev = p;
 		p = p->next;
 	}
+	return 0L;
 }
 
 APTR __ASM__ __SAVE_DS__ opendir(
@@ -54,6 +54,7 @@ APTR __ASM__ __SAVE_DS__ opendir(
 	cc_DIR *dir;
 	BPTR lock;
 	struct FileInfoBlock *fib;
+	LONG err;
 	cc_check_break();
 
 	ud = cc_get_ud();
@@ -66,7 +67,7 @@ APTR __ASM__ __SAVE_DS__ opendir(
 	lock = Lock(name, ACCESS_READ);
 	if (lock == NULL)
 	{
-		cc_set_errno(CC_ENOENT);
+		cc_fail_io(IoErr());
 		return (APTR)NULL;
 	}
 
@@ -79,12 +80,22 @@ APTR __ASM__ __SAVE_DS__ opendir(
 		return (APTR)NULL;
 	}
 
-	if (!Examine(lock, fib) || fib->fib_DirEntryType < 0)
+	err = 0L;
+	if (!Examine(lock, fib))
+	{
+		err = IoErr();
+		if (err == 0L)
+			err = ERROR_OBJECT_NOT_FOUND;
+	}
+	if (err != 0L || fib->fib_DirEntryType < 0)
 	{
 		/* Files have negative fib_DirEntryType; directories are positive. */
 		FreeMem(fib, sizeof(struct FileInfoBlock));
 		UnLock(lock);
-		cc_set_errno(CC_EINVAL);
+		if (err != 0L)
+			cc_fail_io(err);
+		else
+			cc_set_errno(CC_ENOTDIR);
 		return (APTR)NULL;
 	}
 
@@ -101,8 +112,10 @@ APTR __ASM__ __SAVE_DS__ opendir(
 	dir->lock = lock;
 	dir->fib = fib;
 	dir->at_entry = 0;
-	dir->next = (cc_DIR *)ud->open_dirs;
-	ud->open_dirs = (APTR)dir;
+	cc_lock(ud);
+	dir->next = (cc_DIR *)ud->root->open_dirs;
+	ud->root->open_dirs = (APTR)dir;
+	cc_unlock(ud);
 	return (APTR)dir;
 }
 
@@ -113,6 +126,7 @@ APTR __ASM__ __SAVE_DS__ readdir(
 	cc_DIR *dir;
 	LONG ok;
 	LONG i;
+	LONG err;
 	cc_check_break();
 
 	ud = cc_get_ud();
@@ -141,7 +155,13 @@ APTR __ASM__ __SAVE_DS__ readdir(
 	}
 
 	if (!ok)
+	{
+		/* End of directory leaves errno alone, as POSIX asks. */
+		err = IoErr();
+		if (err != ERROR_NO_MORE_ENTRIES)
+			cc_fail_io(err);
 		return (APTR)NULL;
+	}
 
 	i = 0;
 	while (i < 107 && dir->fib->fib_FileName[i] != '\0')
@@ -159,6 +179,7 @@ LONG __ASM__ __SAVE_DS__ closedir(
 {
 	cc_task_UserData *ud;
 	cc_DIR *dir;
+	LONG found;
 	cc_check_break();
 
 	ud = cc_get_ud();
@@ -166,14 +187,28 @@ LONG __ASM__ __SAVE_DS__ closedir(
 	if (dir == (cc_DIR *)NULL)
 		return -1L;
 
-	cc_dir_unlink(ud, dir);
+	cc_lock(ud);
+	found = cc_dir_unlink(ud->root, dir);
+	if (found)
+		dir->magic = CC_DIR_POISON;
+	cc_unlock(ud);
+	if (!found)
+	{
+		/* Another thread closed it between the two locks. */
+		cc_set_errno(CC_EBADF);
+		cc_panic(20L);
+		return -1L;
+	}
 
 	if (dir->fib != (struct FileInfoBlock *)NULL)
 		FreeMem(dir->fib, sizeof(struct FileInfoBlock));
 	if (dir->lock != NULL)
 		UnLock(dir->lock);
+	dir->fib = (struct FileInfoBlock *)NULL;
+	dir->lock = (BPTR)NULL;
 
-	dir->magic = CC_DIR_POISON;
-	FreeMem(dir, sizeof(cc_DIR));
+	cc_lock(ud);
+	cc_quarantine(ud->root, (APTR)dir, sizeof(cc_DIR), (UWORD *)NULL);
+	cc_unlock(ud);
 	return 0L;
 }

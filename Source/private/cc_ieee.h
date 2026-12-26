@@ -45,10 +45,6 @@ DOUBLE cc_ieeedp_floor(APTR base, DOUBLE v);
 
 DOUBLE cc_ieeedp_zero(void);
 DOUBLE cc_ieeedp_ten(APTR base);
-DOUBLE cc_ieeedp_pow10(APTR base, LONG exp);
-
-/* Parse like atof using only IEEEDP* (base must be non-NULL). */
-DOUBLE cc_atof_ieee(APTR base, STRPTR s);
 
 /*
  * Format DOUBLE into buf (at least 64 bytes).  style: 'f','e','g' (or upper).

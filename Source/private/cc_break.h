@@ -22,12 +22,14 @@
 #endif
 
 /*
- * Poll/clear CC_BREAK_MASK (Ctrl-C..F).  If SetAbortFunc is armed, invoke
- * it (may not return).  Returns the bits that were pending (0 if none).
+ * Poll Ctrl-C.  If SetAbortFunc is armed, clear the signal and invoke the
+ * hook (may not return); if not, the signal stays pending.  Returns
+ * SIGBREAKF_CTRL_C if it was set, else 0.  Ctrl-D, E and F are left to the
+ * application.
  */
 ULONG CheckBreak(void);
 
-/* Assert break bits on this task (mask clipped to CC_BREAK_MASK). */
+/* Assert break bits on this task (mask clipped to Ctrl-C..F). */
 void SignalBreak(ULONG mask);
 
 #if defined(__SASC) || defined(LATTICE) || defined(_DCC)

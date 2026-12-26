@@ -28,7 +28,38 @@ typedef struct
 	struct Node node;
 	struct Task *task;
 	ULONG sigmask;
+	sem_t *sem;
+	cc_WaitUndo undo;
 } cc_SemWaiter;
+
+/*
+ * The waiting task is about to end.  If a post had already picked it, the
+ * count is still there, but whoever comes next was not told.
+ */
+static void
+cc_sem_undo(void *arg)
+{
+	cc_SemWaiter *w;
+	cc_SemWaiter *next;
+	sem_t *sem;
+
+	w = (cc_SemWaiter *)arg;
+	sem = w->sem;
+	ObtainSemaphore(&sem->lock);
+	if (w->node.ln_Succ != (struct Node *)NULL)
+		Remove(&w->node);
+	else if (sem->value > 0L)
+	{
+		next = (cc_SemWaiter *)RemHead(&sem->waiters);
+		if (next != (cc_SemWaiter *)NULL)
+		{
+			next->node.ln_Succ = (struct Node *)NULL;
+			next->node.ln_Pred = (struct Node *)NULL;
+			Signal(next->task, next->sigmask);
+		}
+	}
+	ReleaseSemaphore(&sem->lock);
+}
 
 int
 sem_init(sem_t *sem, int pshared, unsigned int value)
@@ -90,64 +121,22 @@ sem_trywait(sem_t *sem)
 	return -1;
 }
 
-int
-sem_wait(sem_t *sem)
+/*
+ * Body of sem_wait and sem_timedwait; abstime NULL waits without limit.
+ *
+ * Being woken is only a hint: before this task runs, sem_trywait or a new
+ * sem_wait may have taken the count.  So the count decides, not the signal,
+ * and the task queues again if there is none.  It then goes to the head, as
+ * it has waited longest.
+ */
+static int
+cc_sem_wait_until(sem_t *sem, const struct timespec *abstime)
 {
 	cc_SemWaiter w;
-	struct Process *proc;
-	ULONG mask;
-	BYTE sig;
-
-	if (sem == (sem_t *)NULL || sem->magic != CC_SEM_MAGIC)
-	{
-		errno = EINVAL;
-		return -1;
-	}
-
-	sig = AllocSignal(-1L);
-	if (sig < 0)
-	{
-		errno = EAGAIN;
-		return -1;
-	}
-
-	proc = (struct Process *)FindTask((STRPTR)NULL);
-	mask = 1UL << sig;
-
-	ObtainSemaphore(&sem->lock);
-	if (sem->value > 0L)
-	{
-		sem->value--;
-		ReleaseSemaphore(&sem->lock);
-		FreeSignal(sig);
-		return 0;
-	}
-	w.task = (struct Task *)proc;
-	w.sigmask = mask;
-	w.node.ln_Succ = (struct Node *)NULL;
-	w.node.ln_Pred = (struct Node *)NULL;
-	AddTail(&sem->waiters, &w.node);
-	ReleaseSemaphore(&sem->lock);
-
-	cc_thr_wait_or_break(mask);
-
-	ObtainSemaphore(&sem->lock);
-	if (w.node.ln_Succ != (struct Node *)NULL)
-		Remove(&w.node);
-	if (sem->value > 0L)
-		sem->value--;
-	ReleaseSemaphore(&sem->lock);
-	FreeSignal(sig);
-	return 0;
-}
-
-int
-sem_timedwait(sem_t *sem, const struct timespec *abstime)
-{
-	cc_SemWaiter w;
-	struct Process *proc;
+	cc_Thread *tp;
 	ULONG mask;
 	int err;
+	int again;
 	BYTE sig;
 
 	if (sem == (sem_t *)NULL || sem->magic != CC_SEM_MAGIC)
@@ -162,38 +151,50 @@ sem_timedwait(sem_t *sem, const struct timespec *abstime)
 		errno = EAGAIN;
 		return -1;
 	}
-
-	proc = (struct Process *)FindTask((STRPTR)NULL);
 	mask = 1UL << sig;
-
-	ObtainSemaphore(&sem->lock);
-	if (sem->value > 0L)
-	{
-		sem->value--;
-		ReleaseSemaphore(&sem->lock);
-		FreeSignal(sig);
-		return 0;
-	}
-	w.task = (struct Task *)proc;
+	w.task = FindTask((STRPTR)NULL);
 	w.sigmask = mask;
-	w.node.ln_Succ = (struct Node *)NULL;
-	w.node.ln_Pred = (struct Node *)NULL;
-	AddTail(&sem->waiters, &w.node);
-	ReleaseSemaphore(&sem->lock);
-
-	err = cc_thr_wait_timeout(mask, abstime);
+	w.sem = sem;
+	tp = cc_thr_current();
+	err = 0;
+	again = 0;
 
 	ObtainSemaphore(&sem->lock);
-	if (w.node.ln_Succ != (struct Node *)NULL)
-		Remove(&w.node);
-	if (err == 0 && sem->value > 0L)
-		sem->value--;
-	else if (err == ETIMEDOUT)
+	for (;;)
 	{
+		/*
+		 * Before err: a post may have picked this task just as its
+		 * time ran out, and would be lost if the count was left.
+		 */
+		if (sem->value > 0L)
+		{
+			sem->value--;
+			err = 0;
+			break;
+		}
+		if (err != 0)
+			break;
+
+		w.node.ln_Succ = (struct Node *)NULL;
+		w.node.ln_Pred = (struct Node *)NULL;
+		if (again)
+			AddHead(&sem->waiters, &w.node);
+		else
+			AddTail(&sem->waiters, &w.node);
+		again = 1;
+		CC_UNDO_PUSH(tp, &w.undo, cc_sem_undo, &w);
 		ReleaseSemaphore(&sem->lock);
-		FreeSignal(sig);
-		errno = ETIMEDOUT;
-		return -1;
+
+		if (abstime == (const struct timespec *)NULL)
+			cc_thr_wait_or_break(mask);
+		else
+			err = cc_thr_wait_timeout(mask, abstime);
+
+		ObtainSemaphore(&sem->lock);
+		/* sem_post has cleared the links if it took us off. */
+		if (w.node.ln_Succ != (struct Node *)NULL)
+			Remove(&w.node);
+		CC_UNDO_POP(tp, &w.undo);
 	}
 	ReleaseSemaphore(&sem->lock);
 	FreeSignal(sig);
@@ -203,6 +204,18 @@ sem_timedwait(sem_t *sem, const struct timespec *abstime)
 		return -1;
 	}
 	return 0;
+}
+
+int
+sem_wait(sem_t *sem)
+{
+	return cc_sem_wait_until(sem, (const struct timespec *)NULL);
+}
+
+int
+sem_timedwait(sem_t *sem, const struct timespec *abstime)
+{
+	return cc_sem_wait_until(sem, abstime);
 }
 
 int

@@ -3,7 +3,7 @@
  */
 
 /*
- * ccpanic_io.c - sentinel fds (EBADF, no panic) and forged/stale fds
+ * ccpanic_io.c - fds that may be bad (EBADF, no panic) and forged/stale fds
  */
 
 #include <exec/types.h>
@@ -21,20 +21,22 @@ void
 ct_suite_panic_io(void)
 {
 	LONG fd;
+	LONG fd2;
 	LONG n;
 	char buf[8];
 	char path[40];
 	struct stat sb;
 
 	ct_suite_begin((STRPTR)"panic_io",
-		(STRPTR)"fd validation / abort_func");
+		(STRPTR)"descriptor validation / abort_func");
 
 	strcpy(path, (STRPTR)"T:ccpanic_io");
 	remove(path);
 
 	/*
-	 * Sentinels (-1 / 0): soft EBADF, no abort_func.  These are not
-	 * forged capabilities - they never entered OpenFiles.
+	 * -1 is the result of a failed open, and 0..2 exist in every program
+	 * whether or not they are open: EBADF, no abort_func.  Standard input
+	 * is descriptor 0, so the first close(0) works and the second fails.
 	 */
 	errno = 0;
 	ct_install_panic_hook();
@@ -52,15 +54,16 @@ ct_suite_panic_io(void)
 		(STRPTR)"close(-1) must set errno to EBADF",
 		(LONG)EBADF, errno);
 
+	(void)close(0L);
 	errno = 0;
 	n = close(0L);
 	ct_check_long((STRPTR)"panic_io", (STRPTR)"close_zero",
-		(STRPTR)"close(0)",
-		(STRPTR)"close(0) must fail with -1",
+		(STRPTR)"close(0) twice",
+		(STRPTR)"close(0) must fail with -1 once it is closed",
 		-1L, n);
 	ct_check_true((STRPTR)"panic_io", (STRPTR)"close_zero_no_panic",
 		(STRPTR)"abort_func after close(0)",
-		(STRPTR)"sentinel close(0) must not call abort_func",
+		(STRPTR)"close of a closed descriptor 0 must not call abort_func",
 		ct_panic_hits == 0L);
 	ct_check_long((STRPTR)"panic_io", (STRPTR)"close_zero_errno",
 		(STRPTR)"errno after close(0)",
@@ -81,7 +84,7 @@ ct_suite_panic_io(void)
 	errno = 0;
 	n = write(0L, (APTR)"x", 1L);
 	ct_check_true((STRPTR)"panic_io", (STRPTR)"write_zero",
-		(STRPTR)"write(0)",
+		(STRPTR)"write(0) after close(0)",
 		(STRPTR)"write(0) must fail without panic",
 		n == -1L && ct_panic_hits == 0L);
 	ct_check_long((STRPTR)"panic_io", (STRPTR)"write_zero_errno",
@@ -117,6 +120,25 @@ ct_suite_panic_io(void)
 		(STRPTR)"forged close must panic and fail",
 		n == -1L && ct_panic_hits == 3L);
 	ct_restore_panic_hook();
+
+	/* A closed fd must stay bad when its slot is in use again. */
+	fd = open(path, (ULONG)(CT_O_RDWR | CT_O_CREAT | CT_O_TRUNC), 0);
+	if (fd >= 0)
+	{
+		(void)close(fd);
+		fd2 = open(path, (ULONG)CT_O_RDWR, 0);
+		errno = 0;
+		ct_install_panic_hook();
+		n = write(fd, (APTR)"x", 1L);
+		ct_check_true((STRPTR)"panic_io", (STRPTR)"write_stale_reused",
+			(STRPTR)"write(old fd) while the file is open again",
+			(STRPTR)"an old number must not reach the file opened after it",
+			fd2 >= 0 && n == -1L && errno == EBADF
+					&& ct_panic_hits == 1L);
+		ct_restore_panic_hook();
+		if (fd2 >= 0)
+			(void)close(fd2);
+	}
 
 	/* Double close + use-after-close on a real fd. */
 	fd = open(path, (ULONG)(CT_O_RDWR | CT_O_CREAT | CT_O_TRUNC), 0);

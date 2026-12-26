@@ -9,7 +9,70 @@
 #include <exec/types.h>
 #include <proto/cclib.h>
 #include <libraries/cclib.h>
+#include <errno.h>
 #include "cctest_util.h"
+
+/*
+ * strtod() at the limits, as IEEE bits.  Too large gives infinity (HUGE_VAL)
+ * and too small 0, both with ERANGE.  A digit string or an exponent beyond
+ * the limits is fine as long as the number itself is not.
+ */
+typedef struct
+{
+	char *text;
+	ULONG hi;
+	ULONG lo;
+	LONG err;
+} ct_limit;
+
+static ct_limit ct_limits[] = {
+	{ "1e308", 0x7FE1CCF3UL, 0x85EBC8A0UL, 0L },
+	{ "1.7976931348623157e308", 0x7FEFFFFFUL, 0xFFFFFFFFUL, 0L },
+	{ "1e309", 0x7FF00000UL, 0x00000000UL, ERANGE },
+	{ "-1e309", 0xFFF00000UL, 0x00000000UL, ERANGE },
+	{ "0e400", 0x00000000UL, 0x00000000UL, 0L },
+	{ "0.001e310", 0x7FAC7B1FUL, 0x3CAC7433UL, 0L },
+	{ "1000e-310", 0x0031FA18UL, 0x2C40C60DUL, 0L },
+	{ "4.9406564584124654e-324", 0x00000000UL, 0x00000001UL, 0L },
+	{ "1e-400", 0x00000000UL, 0x00000000UL, ERANGE },
+	{ "1e10", 0x4202A05FUL, 0x20000000UL, 0L },
+	{ "9007199254740993", 0x43400000UL, 0x00000000UL, 0L }
+};
+#define CT_NLIMITS ((LONG)(sizeof(ct_limits) / sizeof(ct_limits[0])))
+
+static void
+ct_check_limits(void)
+{
+	union {
+		DOUBLE d;
+		ULONG w[2];
+	} u;
+	char want[40];
+	char got[40];
+	char *endp;
+	LONG i;
+
+	for (i = 0L; i < CT_NLIMITS; i++)
+	{
+		errno = 0;
+		endp = (char *)NULL;
+		u.d = strtod((STRPTR)ct_limits[i].text, (APTR)&endp);
+		sprintf(got, (STRPTR)"%08lx %08lx errno %ld",
+			u.w[0], u.w[1], (LONG)errno);
+		sprintf(want, (STRPTR)"%08lx %08lx errno %ld",
+			ct_limits[i].hi, ct_limits[i].lo, ct_limits[i].err);
+		ct_check_string((STRPTR)"conv", (STRPTR)"strtod_limits",
+			(STRPTR)ct_limits[i].text,
+			(STRPTR)"strtod must give the nearest double, ERANGE if there is none",
+			(STRPTR)want, (STRPTR)got);
+		ct_check_true((STRPTR)"conv", (STRPTR)"strtod_limits_end",
+			(STRPTR)ct_limits[i].text,
+			(STRPTR)"endptr must point at the end, also with ERANGE",
+			endp == ct_limits[i].text
+				+ strlen((STRPTR)ct_limits[i].text));
+	}
+	errno = 0;
+}
 
 void
 ct_suite_conv(void)
@@ -516,6 +579,36 @@ ct_suite_conv(void)
 			(STRPTR)"labs(-5)",
 			(STRPTR)"labs must return the absolute value of a negative long",
 			5, labs(-5L));
+
+		d = strtod((STRPTR)"2.5e1x", (APTR)&endp);
+		sprintf(buf, (STRPTR)"%.1f", d);
+		ct_check_string((STRPTR)"conv", (STRPTR)"strtod_exp",
+			(STRPTR)"strtod(\"2.5e1x\", &end)",
+			(STRPTR)"strtod must use an exponent with digits",
+			(STRPTR)"25.0", buf);
+		ct_check_true((STRPTR)"conv", (STRPTR)"strtod_exp_end",
+			(STRPTR)"*end == 'x' after strtod(\"2.5e1x\")",
+			(STRPTR)"endptr must point behind the exponent",
+			endp != (char *)NULL && *endp == 'x');
+
+		ct_check_limits();
+
+		d = strtod((STRPTR)"1e", (APTR)&endp);
+		sprintf(buf, (STRPTR)"%.1f", d);
+		ct_check_string((STRPTR)"conv", (STRPTR)"strtod_bare_e",
+			(STRPTR)"strtod(\"1e\", &end)",
+			(STRPTR)"an e without digits is not part of the number",
+			(STRPTR)"1.0", buf);
+		ct_check_true((STRPTR)"conv", (STRPTR)"strtod_bare_e_end",
+			(STRPTR)"*end == 'e' after strtod(\"1e\")",
+			(STRPTR)"endptr must point at an e without digits",
+			endp != (char *)NULL && *endp == 'e');
+
+		d = strtod((STRPTR)"3e+z", (APTR)&endp);
+		ct_check_true((STRPTR)"conv", (STRPTR)"strtod_e_sign_end",
+			(STRPTR)"*end == 'e' after strtod(\"3e+z\")",
+			(STRPTR)"a sign without digits is no exponent either",
+			endp != (char *)NULL && *endp == 'e');
 
 		div(&dr, 10, 3);
 		ct_check_long((STRPTR)"conv", (STRPTR)"div_quot",

@@ -26,6 +26,13 @@ ccpthread.lib/pthread_cond_timedwait
 ccpthread.lib/pthread_cond_signal
 ccpthread.lib/pthread_cond_broadcast
 ccpthread.lib/pthread_once
+ccpthread.lib/sem_init
+ccpthread.lib/sem_destroy
+ccpthread.lib/sem_wait
+ccpthread.lib/sem_trywait
+ccpthread.lib/sem_timedwait
+ccpthread.lib/sem_post
+ccpthread.lib/sem_getvalue
 ccpthread.lib/pthread_rwlock_init
 ccpthread.lib/pthread_rwlock_destroy
 ccpthread.lib/pthread_rwlock_rdlock
@@ -41,13 +48,6 @@ ccpthread.lib/pthread_cancel
 ccpthread.lib/pthread_testcancel
 ccpthread.lib/pthread_setcancelstate
 ccpthread.lib/pthread_setcanceltype
-ccpthread.lib/sem_init
-ccpthread.lib/sem_destroy
-ccpthread.lib/sem_wait
-ccpthread.lib/sem_trywait
-ccpthread.lib/sem_timedwait
-ccpthread.lib/sem_post
-ccpthread.lib/sem_getvalue
 
 ccpthread.lib/--background--                      ccpthread.lib/--background--
 
@@ -57,35 +57,52 @@ ccpthread.lib/--background--                      ccpthread.lib/--background--
     pthread.lib with CClib session deltas only.
 
     Process model
-	Each pthread is an Amiga Process (CreateNewProc).  Parent and child
-	handshake through the child's MsgPort Signal bit.
+	Each pthread is an Amiga Process (CreateNewProc).  The creator starts
+	it through the signal of the child's MsgPort and waits, with
+	SIGF_SINGLE, until it has joined the session.
 	Asm entry _cc_pthread_startup reloads A4 from _LinkerDB, then calls
-	_cc_thread_entry; workers return via rts (no dos Exit — no CLI).
+	_cc_thread_entry; workers return via rts (no dos Exit - no CLI).
 
     CClib session
-	Workers call SetupSTDIO with FILE* slots on the ThreadPair so CRT
-	globals stdin/stdout/stderr (parent) are not overwritten.  Session
-	thr_ctx / thr_teardown run from ClearSTDIO (TLS destructors need
-	app A4 — run via __saveds / cc_geta4).  ClearSTDIO re-entry latch
-	is per-session, not library-global.  Blocking waits (join / cond /
-	sem / timed) and mutex_lock poll Ctrl-C so abort_func can force
-	a panic.  Never leave a ThreadPair in tc_UserData across CClib LVOs.
+	All threads of a program share one session: a block from malloc,
+	a descriptor, a FILE * or a DIR * may be used and released by any
+	of them, also after the thread that made it has ended.  cclib.library
+	locks each stream for the length of a call, so the output of one
+	printf is not mixed with that of another.  Private to each thread are
+	the current directory, locale, strtok/gmtime/getenv buffers, children
+	and errno.
+
+	errno is a macro in <errno.h>; it calls __errno() in the CRT, which
+	returns the address of the calling thread's error number.  Objects
+	compiled before that change still link, but use the variable of the
+	main program in every thread: recompile them.  The pthread_ functions
+	return their error and do not set errno.
+
+	If main ends first, open streams are flushed, and the last thread
+	releases heap and files.  The program's code is unloaded when main
+	ends, so join all threads, or end main with pthread_exit, which waits
+	for them.
+
+	Only Ctrl-C interrupts blocking waits (join, cond, sem, timed waits
+	and mutex_lock).  A thread that ends this way leaves the queue it was
+	waiting in, and a wakeup meant for it goes to the next thread.
+	Mutexes, rwlocks and semaphore counts it holds are not released.
 
     Stdio
-	Workers inherit the parent's Input/Output (NP_Close* FALSE) so
-	printf goes to the same console.  Use printf / puts (session
-	stdout_p).  Do not pass CRT globals stdin/stdout/stderr into
-	fflush / fclose / etc. on a worker — those FILE* belong to the
-	parent session and will panic (code 20).  Avoid concurrent
-	printf/fflush from multiple threads on the shared console;
-	dos.library Write is not safely reentrant on one CON:.
+	Workers inherit the parent's Input/Output (NP_Close* FALSE), and
+	stdin, stdout and stderr are the same streams in every thread.
+
+    Signals
+	A thread costs its creator no signal, so their number is limited
+	by memory only.  pthread_join and the waits below allocate one for
+	as long as they wait.
 
     Sync waits
 	Condition and semaphore waits use AllocSignal, not pr_MsgPort
 	(shared with DOS / create handshake).
 
     Limits / not implemented
-	PTHREAD_THREADS_MAX 64, PTHREAD_KEYS_MAX 32, PTHREAD_STACK_MIN 8192.
+	PTHREAD_THREADS_MAX 64 (not enforced), PTHREAD_KEYS_MAX 32, PTHREAD_STACK_MIN 8192.
 	Cooperative cancel only (ASYNCHRONOUS stored, not honoured).  No
 	cleanup_push/pop, named sem_open, or SysV semget (those are outside
 	unix.lib2 pthread.lib).  Mutex kind NORMAL rejects same-task relock.
@@ -229,8 +246,9 @@ ccpthread.lib/pthread_create                      ccpthread.lib/pthread_create
    FUNCTION
 	Allocates a ThreadPair, CreateNewProc with entry
 	_cc_pthread_startup, inherits parent Input/Output, Signals the
-	child to run.  The worker clears the pair from tc_UserData,
-	SetupSTDIO, installs thr_ctx / abort, then calls start_routine.
+	child to run and waits until it has joined the session.  The worker
+	calls SetSTDIO and SetupSTDIO, installs thr_ctx / abort, then
+	start_routine.
 	On normal return or pthread_exit, ClearSTDIO runs and joiners
 	are Signal'd.  Abort / panic / Ctrl-C on the worker RemTask after
 	waking joiners (result PTHREAD_CANCELED).
@@ -242,7 +260,7 @@ ccpthread.lib/pthread_create                      ccpthread.lib/pthread_create
 	arg           - argument to start_routine
 
    RESULT
-	0 on success.  EAGAIN if AllocMem / AllocSignal / CreateNewProc
+	0 on success.  EAGAIN if AllocMem / CreateNewProc / SetupSTDIO
 	fails.  EINVAL if thread or start_routine is NULL.
 
    NOTES
@@ -262,16 +280,17 @@ ccpthread.lib/pthread_join                          ccpthread.lib/pthread_join
 
    FUNCTION
 	Blocks until the target ThreadPair sets finished, then optionally
-	stores the exit value in *retval and frees the pair.  Uses the
-	parent_sig allocated at create.
+	stores the exit value in *retval and frees the pair.  Any thread
+	may join any other, but only one at a time may wait for it.  Without
+	a free signal it polls once per tick.
 
    INPUTS
 	thread - id from pthread_create
 	retval - optional out: start_routine / pthread_exit value
 
    RESULT
-	0 on success.  ESRCH if unknown id.  EINVAL if detached or
-	self-join.  EDEADLK if joining self.
+	0 on success.  ESRCH if unknown id.  EINVAL if detached or another
+	thread is joining it.  EDEADLK if joining self or main.
 
    SEE ALSO
 	pthread_create, pthread_detach, pthread_exit
@@ -291,7 +310,8 @@ ccpthread.lib/pthread_detach                      ccpthread.lib/pthread_detach
 	thread - id from pthread_create
 
    RESULT
-	0 on success.  ESRCH / EINVAL on bad or already-detached id.
+	0 on success.  ESRCH on a bad id, EINVAL if already detached or
+	being joined.
 
    SEE ALSO
 	pthread_join, pthread_attr_setdetachstate
@@ -306,14 +326,19 @@ ccpthread.lib/pthread_exit                          ccpthread.lib/pthread_exit
    FUNCTION
 	On a worker: stores retval, ClearSTDIO, Signals the joiner,
 	frees if detached, then returns to asm (RemTask via process
-	exit).  On the main thread: sets result and returns (does not
-	exit the process).
+	exit).
+
+	On the main thread it runs the TLS destructors, waits until all other
+	threads have ended, also detached ones and those created meanwhile,
+	and then ends the program like exit(0): atexit handlers run, files
+	are flushed and closed.  Ctrl-C ends the wait and the program.
+	retval is ignored, because main cannot be joined.
 
    INPUTS
 	retval - value visible to pthread_join
 
    RESULT
-	Does not return on a worker Process.
+	Does not return.
 
    SEE ALSO
 	pthread_join, ClearSTDIO
@@ -367,7 +392,8 @@ ccpthread.lib/pthread_mutex_init              ccpthread.lib/pthread_mutex_init
 
    FUNCTION
 	InitSemaphore on the embedded SignalSemaphore.  attr may be NULL;
-	kind defaults to PTHREAD_MUTEX_NORMAL (RECURSIVE reserved).
+	kind defaults to PTHREAD_MUTEX_NORMAL.  With PTHREAD_MUTEX_RECURSIVE
+	the owner may lock it again, and must unlock it as often.
 
    INPUTS
 	mutex - mutex object
@@ -390,8 +416,8 @@ ccpthread.lib/pthread_mutex_destroy        ccpthread.lib/pthread_mutex_destroy
 	int pthread_mutex_destroy(pthread_mutex_t *mutex);
 
    FUNCTION
-	Fails with EBUSY if waiters are present.  Otherwise leaves the
-	object inert.
+	Fails with EBUSY if the mutex is locked, or if a thread in a
+	condition wait will take it again.  Otherwise leaves the object inert.
 
    INPUTS
 	mutex - mutex object
@@ -410,13 +436,16 @@ ccpthread.lib/pthread_mutex_lock              ccpthread.lib/pthread_mutex_lock
 	int pthread_mutex_lock(pthread_mutex_t *mutex);
 
    FUNCTION
-	ObtainSemaphore on the embedded SignalSemaphore.
+	Waits until the mutex is free and takes it.  Tries AttemptSemaphore
+	once per tick (1/50 s), so that Ctrl-C can end the wait.  Cancel
+	point.
 
    INPUTS
 	mutex - mutex object
 
    RESULT
-	0 on success, EINVAL if mutex is NULL.
+	0 on success, EINVAL if mutex is NULL, EDEADLK if the caller holds it
+	already and it is not recursive.
 
    SEE ALSO
 	pthread_mutex_trylock, pthread_mutex_unlock
@@ -429,7 +458,8 @@ ccpthread.lib/pthread_mutex_trylock        ccpthread.lib/pthread_mutex_trylock
 	int pthread_mutex_trylock(pthread_mutex_t *mutex);
 
    FUNCTION
-	AttemptSemaphore; returns EBUSY if the mutex is held.
+	AttemptSemaphore; returns EBUSY if the mutex is held, also by the
+	caller unless it is recursive.
 
    INPUTS
 	mutex - mutex object
@@ -449,15 +479,16 @@ ccpthread.lib/pthread_mutex_timedlock    ccpthread.lib/pthread_mutex_timedlock
 	    const struct timespec *abstime);
 
    FUNCTION
-	Polls AttemptSemaphore until success or abstime (CLOCK wall via
-	time()).  Returns ETIMEDOUT on expiry.
+	Polls AttemptSemaphore once per tick (1/50 s) until success or
+	abstime (CLOCK wall via time()).  Returns ETIMEDOUT on expiry.  No cancel
+	point.
 
    INPUTS
 	mutex   - mutex object
 	abstime - absolute timeout
 
    RESULT
-	0, ETIMEDOUT, EINVAL, or EAGAIN.
+	0, ETIMEDOUT, EINVAL, or EDEADLK.
 
    SEE ALSO
 	pthread_mutex_lock, pthread_cond_timedwait
@@ -534,7 +565,8 @@ ccpthread.lib/pthread_cond_wait                ccpthread.lib/pthread_cond_wait
    FUNCTION
 	Atomically releases mutex and waits on an AllocSignal bit until
 	signal/broadcast.  Re-acquires mutex before return.  Spurious
-	wakeups are possible; callers must re-check the predicate.
+	wakeups are possible; callers must re-check the predicate.  A cancel
+	is acted on when the function is called, not during the wait.
 
    INPUTS
 	cond  - condition object
@@ -564,7 +596,8 @@ ccpthread.lib/pthread_cond_timedwait      ccpthread.lib/pthread_cond_timedwait
 	abstime - absolute timeout
 
    RESULT
-	0, ETIMEDOUT, EINVAL, or EAGAIN.
+	0, ETIMEDOUT, EINVAL, or EAGAIN.  EINTR if Ctrl-C arrived and the
+	abort handler returned.
 
    SEE ALSO
 	pthread_cond_wait
@@ -682,13 +715,15 @@ ccpthread.lib/sem_wait                                  ccpthread.lib/sem_wait
 
    FUNCTION
 	If value > 0, decrements and returns.  Otherwise waits on an
-	AllocSignal bit until sem_post.
+	AllocSignal bit until sem_post.  If another thread takes the count
+	before this one runs again, it goes on waiting; a return value of 0
+	always means that the count was taken.
 
    INPUTS
 	sem - semaphore object
 
    RESULT
-	0 on success, -1 with errno on failure.
+	0 on success, -1 with errno (EINVAL, or EAGAIN if no signal is free).
 
    SEE ALSO
 	sem_trywait, sem_timedwait, sem_post
@@ -727,7 +762,8 @@ ccpthread.lib/sem_timedwait                        ccpthread.lib/sem_timedwait
 	abstime - absolute timeout
 
    RESULT
-	0 on success, -1 with errno (ETIMEDOUT / EINVAL / EAGAIN).
+	0 on success, -1 with errno (ETIMEDOUT / EINVAL / EAGAIN, or EINTR if
+	Ctrl-C arrived and the abort handler returned).
 
    SEE ALSO
 	sem_wait
@@ -740,7 +776,7 @@ ccpthread.lib/sem_post                                  ccpthread.lib/sem_post
 	int sem_post(sem_t *sem);
 
    FUNCTION
-	Increments value or wakes one waiter.  Fails with EOVERFLOW if
+	Increments value and wakes one waiter, if any.  Fails with EOVERFLOW if
 	value would exceed SEM_VALUE_MAX.
 
    INPUTS
@@ -798,7 +834,7 @@ ccpthread.lib/pthread_rwlock_destroy          ccpthread.lib/pthread_rwlock_destr
 	int pthread_rwlock_destroy(pthread_rwlock_t *rwlock);
 
    RESULT
-	0, EINVAL, or EBUSY if holders remain.
+	0, EINVAL, or EBUSY if it is held or a writer is waiting.
 
    SEE ALSO
 	pthread_rwlock_init
@@ -811,7 +847,8 @@ ccpthread.lib/pthread_rwlock_rdlock            ccpthread.lib/pthread_rwlock_rdlo
 	int pthread_rwlock_rdlock(pthread_rwlock_t *rwlock);
 
    FUNCTION
-	Waits while writers are active or waiting.  Cancel point.
+	Waits while writers are active or waiting.  A cancel is acted on when
+	the function is called, not during the wait.
 
    SEE ALSO
 	pthread_rwlock_tryrdlock, pthread_rwlock_unlock
@@ -837,7 +874,9 @@ ccpthread.lib/pthread_rwlock_wrlock            ccpthread.lib/pthread_rwlock_wrlo
 	int pthread_rwlock_wrlock(pthread_rwlock_t *rwlock);
 
    FUNCTION
-	Waits for all readers and writers.  Cancel point.
+	Waits for all readers and writers.  A cancel is acted on when the
+	function is called, not during the wait.  A writer that is killed
+	while it waits no longer holds up the readers.
 
    SEE ALSO
 	pthread_rwlock_trywrlock
@@ -932,9 +971,11 @@ ccpthread.lib/pthread_cancel                      ccpthread.lib/pthread_cancel
 	int pthread_cancel(pthread_t thread);
 
    FUNCTION
-	Marks CANCEL_REQUESTED.  Target exits at the next cancel point
-	(pthread_testcancel, mutex_lock, cond_wait, …) via
-	pthread_exit(PTHREAD_CANCELED).
+	Marks CANCEL_REQUESTED.  Target exits at the next cancel point via
+	pthread_exit(PTHREAD_CANCELED).  These are pthread_testcancel and the
+	entry of pthread_mutex_lock, pthread_cond_wait, pthread_cond_timedwait,
+	pthread_rwlock_rdlock and pthread_rwlock_wrlock.  A thread that is
+	already waiting is not woken.
 
    SEE ALSO
 	pthread_testcancel, pthread_setcancelstate

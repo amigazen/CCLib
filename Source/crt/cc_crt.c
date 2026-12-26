@@ -98,6 +98,7 @@ void __stdargs __saveds _exit(LONG code);
 void __stdargs __saveds exit(LONG code);
 void __stdargs __saveds abort(void);
 int atexit(void (*func)(void));
+int * __stdargs __saveds __errno(void);
 void __stdargs cc_reload_a4(void);
 
 /* Raw DOS write for optional CRT breadcrumbs (DEFINE=CC_CRT_DEBUG). */
@@ -120,6 +121,27 @@ static void cc_crt_msg(STRPTR msg)
 #else
 #define CC_CRT_DBG(s) ((void)0)
 #endif
+
+/*
+ * Behind the errno macro of <errno.h>.  SetupSTDIO recorded where each task
+ * keeps its error number: the variable above for main, a field of its
+ * control block for a thread of ccpthread.lib.  Without a session (before
+ * SetupSTDIO, after ClearSTDIO) there is only the variable.
+ */
+int * __stdargs __saveds
+__errno(void)
+{
+	cc_task_UserData *ud;
+
+	if (CCLibBase != (struct Library *)NULL)
+	{
+		ud = (cc_task_UserData *)GetSTDIO();
+		if (ud != (cc_task_UserData *)NULL
+		    && ud->errno_p != (int *)NULL)
+			return ud->errno_p;
+	}
+	return &errno;
+}
 
 static void cc_run_atexit(void)
 {
@@ -247,11 +269,11 @@ void __regargs __chkabort(void)
 	cc_task_UserData *ud;
 
 	/*
-	 * Fast path: no break bits.  Must not call CheckBreak unconditionally —
+	 * Fast path: no Ctrl-C.  Must not call CheckBreak unconditionally —
 	 * SAS inserts __chkabort on every function entry, including __fpclear
 	 * after cc_terminate has CloseLibrary'd and nulled CCLibBase.
 	 */
-	if ((SetSignal(0L, 0L) & CC_BREAK_MASK) == 0UL)
+	if ((SetSignal(0L, 0L) & CC_BREAK_ABORT) == 0UL)
 		return;
 
 	/* Library already closed: cannot libcall; leave bits for the shell. */
@@ -619,17 +641,23 @@ cc_terminate(LONG code)
 		UtilityBase = (struct Library *)NULL;
 	}
 
+#ifdef __SASC
+	/* _STD destructors are program code: before the reply below. */
+	__fpclear();
+#endif
+
 	if (WBenchMsg != (struct WBStartup *)NULL)
 	{
+		/*
+		 * The reply lets Workbench unload this program.  Forbid()
+		 * without Permit() keeps Workbench from running until dos
+		 * Exit has ended the process, which also ends the Forbid().
+		 * Nothing may wait or call back into C between here and there.
+		 */
 		Forbid();
 		ReplyMsg((struct Message *)WBenchMsg);
 		WBenchMsg = (struct WBStartup *)NULL;
-		Permit();
 	}
-
-#ifdef __SASC
-	__fpclear();
-#endif
 
 	if (DOSBase != (struct DosLibrary *)NULL)
 		cc_crt_exit(rv);

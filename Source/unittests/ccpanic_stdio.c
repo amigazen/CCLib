@@ -130,8 +130,8 @@ ct_suite_panic_stdio(void)
 	}
 
 	/*
-	 * %s is a string parameter, not a dump.  Unmapped pointer and a
-	 * block with no NUL are programming errors: EINVAL + panic.
+	 * %s is a string parameter, not a dump.  An unmapped pointer is a
+	 * programming error: EINVAL + panic.
 	 */
 	out[0] = 'X';
 	out[1] = '\0';
@@ -148,20 +148,19 @@ ct_suite_panic_stdio(void)
 		(STRPTR)"unmapped %%s must set errno to EINVAL",
 		(LONG)EINVAL, errno);
 
-	memset(zsrc, 'Z', 1100UL);
-	out[0] = 'X';
-	out[1] = '\0';
+	/*
+	 * A long string is not an error.  Validation used to look at the first
+	 * 1024 bytes only and panic when there was no NUL among them.
+	 */
+	memset(zsrc, 'Z', 1099UL);
+	zsrc[1099] = '\0';
 	errno = 0;
 	hits = ct_panic_hits;
-	n = sprintf(out, (STRPTR)"%s", (STRPTR)zsrc);
-	ct_check_true((STRPTR)"panic_stdio", (STRPTR)"sprintf_s_nonstring",
-		(STRPTR)"sprintf %%s of 1100 unterminated bytes",
-		(STRPTR)"unbounded %%s without a NUL in the probe must panic and fail",
-		n == -1L && ct_panic_hits == hits + 1L);
-	ct_check_long((STRPTR)"panic_stdio", (STRPTR)"sprintf_s_nonstring_errno",
-		(STRPTR)"errno after unterminated %%s",
-		(STRPTR)"unterminated %%s must set errno to EINVAL",
-		(LONG)EINVAL, errno);
+	n = snprintf(out, sizeof(out), (STRPTR)"%s", (STRPTR)zsrc);
+	ct_check_true((STRPTR)"panic_stdio", (STRPTR)"snprintf_s_long",
+		(STRPTR)"snprintf %%s of 1099 characters",
+		(STRPTR)"a long terminated string must be accepted without panic",
+		n == 1099L && ct_panic_hits == hits && errno == 0);
 
 	n = sprintf(out, (STRPTR)"alive");
 	ct_check_string((STRPTR)"panic_stdio",

@@ -100,7 +100,6 @@ void __ASM__ __SAVE_DS__ vquicksort(
 	__REG__(a0, APTR cmp),
 	__REG__(a1, APTR swap))
 {
-	cc_check_break();
 	if (n < 2UL || cmp == NULL || swap == NULL)
 		return;
 	cc_vq_sort(0UL, n - 1UL, (cc_vq_cmp)cmp, (cc_vq_swap)swap);
@@ -182,7 +181,6 @@ void __ASM__ __SAVE_DS__ quicksort(
 	__REG__(a1, APTR swap),
 	__REG__(a2, APTR arg))
 {
-	cc_check_break();
 	if (n < 2UL || cmp == NULL || swap == NULL)
 		return;
 	cc_qs_sort(0UL, n - 1UL, (cc_qs_cmp)cmp, (cc_qs_swap)swap, arg);
@@ -236,7 +234,6 @@ void __ASM__ __SAVE_DS__ qsort(
 	__REG__(a1, APTR compar))
 {
 	cc_qsort_ctx ctx;
-	cc_check_break();
 
 	if (nel < 2UL || width == 0UL)
 		return;
@@ -270,7 +267,6 @@ APTR __ASM__ __SAVE_DS__ bsearch(
 	ULONG mid;
 	LONG c;
 	UBYTE *elem;
-	cc_check_break();
 
 	if (width == 0UL || nel == 0UL)
 		return (APTR)NULL;

@@ -16,6 +16,7 @@
 #include <exec/types.h>
 #include <exec/tasks.h>
 #include <exec/memory.h>
+#include <exec/semaphores.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <workbench/startup.h>
@@ -40,6 +41,18 @@
 #define CC_ENOSYS  17
 #define CC_EPERM   18
 #define CC_EOVERFLOW 19
+#define CC_EILSEQ  20
+/* IoErr() translations; keep in step with <errno.h> and strerror(). */
+#define CC_ENOSPC  21
+#define CC_ENOTDIR 22
+#define CC_EISDIR  23
+#define CC_ENOTEMPTY 24
+#define CC_EXDEV   25
+#define CC_EROFS   26
+#define CC_EIO     27
+#define CC_ENAMETOOLONG 28
+#define CC_ELOOP   29
+#define CC_ENODEV  30
 
 /* fcntl open flags */
 #define CC_O_RDONLY  0
@@ -53,6 +66,12 @@
 #define CC_O_STDIO   (1<<15)
 
 #define CC_BUFSIZ    1024L
+/*
+ * FILE._buflen is a public short, so a stream buffer cannot be larger than
+ * this.  setvbuf() clamps to it: the length used for FreeMem must be the
+ * length that was allocated.
+ */
+#define CC_VBUF_MAX  32760UL
 /* Lazy FILE buffer (getbuff).  Public BUFSIZ stays 1024 for setbuf(). */
 #define CC_STDIO_BUFSIZE 8192L
 #define CC_EOF       (-1)
@@ -141,17 +160,42 @@ typedef struct
 
 /*
  * Historic FILE / FileDesc field prefixes match libraries/cclib.h.
- * Private magic lives after those fields (not part of the public typedef).
- * Capability encoding today is still the object pointer; resolve only via
- * cc_*_from_list (membership + magic) before touching OS resources.
+ * Private fields live after those (not part of the public typedef).
+ *
+ * FILE* and DIR* are object addresses, resolved by list membership and magic
+ * (cc_file_enter, cc_dir_from_list) before any OS resource is touched.
+ * A file descriptor is not an address: see cc_FdSlot.
  */
 #define CC_FP_MAGIC   0x43434650UL /* 'CCFP' */
 #define CC_FD_MAGIC   0x43434644UL /* 'CCFD' */
 #define CC_FP_POISON  0xDEADF11EUL
 #define CC_FD_POISON  0xDEADF00DUL
 
-/* Soft cap on OpenFiles length; open() sets EMFILE when reached. */
+/* Descriptor slots per program; open() sets EMFILE when they run out. */
 #define CC_MAX_OPEN_FILES 256L
+
+/*
+ * A descriptor is (generation << 8) | slot.  close() advances the slot's
+ * generation, so a descriptor kept after close() no longer matches and is
+ * rejected instead of silently naming whichever file reused the slot.
+ * Always non-negative; -1 stays the only failure value.
+ *
+ * Slots 0..2 are reserved for stdin/stdout/stderr and keep generation 0, so
+ * write(2, ...) works and freopen(stdout) keeps descriptor 1.  open() never
+ * hands them out.
+ */
+#define CC_FD_SLOT(fd)   ((fd) & 0xFFL)
+#define CC_FD_GEN(fd)    (((ULONG)(fd)) >> 8)
+#define CC_FD_GEN_MASK   0x007FFFFFUL
+#define CC_FD_FIRST_FREE 3L
+
+/*
+ * Closed FILE and DIR blocks are parked here before FreeMem, so a pointer
+ * used after fclose() finds a poisoned block rather than a new stream at
+ * the same address.  The ring is bounded: a program that opens files all
+ * day must not grow without limit, so the oldest block goes first.
+ */
+#define CC_QUARANTINE 64L
 
 /* Memory class tags (documentation / future grant-ready seams). */
 #define CC_MEM_PRIVATE_HEAP   1
@@ -171,16 +215,47 @@ typedef struct
 	short _buflen;
 	char *_tmpname;
 	ULONG magic;
+	/* Calls currently holding this block (guards against early FreeMem). */
+	UWORD pins;
+	UWORD sweep; /* last cc_flush_all pass that visited this stream */
+	/* Serialises threads on one stream; unused until a thread exists. */
+	struct SignalSemaphore lock;
 } cc_FILE;
 
 typedef struct
 {
 	BPTR fh;
 	short mode;
-	/* Live FILE* / fd owners sharing this BPTR (stdio when Error==Output). */
+	/* Descriptor slots naming this BPTR (2 when ErrorOutput()==Output()). */
 	UWORD refs;
 	ULONG magic;
+	/* I/O calls in progress; Close() waits for the last one. */
+	UWORD pins;
+	UWORD pad;
+	/* Keeps seek+write (O_APPEND) and seek+tell pairs together. */
+	struct SignalSemaphore io_lock;
 } cc_FileDesc;
+
+typedef struct
+{
+	cc_FileDesc *desc;
+	ULONG gen;
+} cc_FdSlot;
+
+typedef struct
+{
+	APTR mem;
+	ULONG size;
+	UWORD *pins; /* NULL, or a counter that must be 0 before FreeMem */
+} cc_QuarEnt;
+
+/* Program-wide tables, owned by the root session. */
+typedef struct
+{
+	cc_FdSlot slot[CC_MAX_OPEN_FILES];
+	cc_QuarEnt quar[CC_QUARANTINE];
+	LONG qnext;
+} cc_SessTab;
 
 typedef struct
 {
@@ -200,7 +275,21 @@ typedef void __stdargs (*cc_ABORT_FUNC)(LONG);
 #define CC_GETENV_BUFLEN 256L
 #define CC_SCDIR_PATHLEN 256L
 
-typedef struct
+#define CC_UD_MAGIC 0x43435544UL /* 'CCUD' */
+
+/*
+ * One of these exists per task.  The first task of a program owns the root
+ * session (ud->root == ud).  A thread made by ccpthread.lib joins it: its own
+ * block has ud->root pointing at the root.
+ *
+ * Shared, read and written through ud->root under cc_lock():
+ *   heap (RAM, heap_pool, lastfree), OpenFiles, StreamFiles, open_dirs,
+ *   stdin_p/stdout_p/stderr_p, tab.
+ * Private to each task: errno, abort_func, Children and exeport (a reply
+ * port's signal belongs to one task), scdir, getenv, tm, strtok state,
+ * locale, current directory.
+ */
+typedef struct cc_ud
 {
 	APTR old_ud;
 	struct Task *parent;
@@ -265,6 +354,36 @@ typedef struct
 	 * before abort_func so a returning test hook still prints.
 	 */
 	void (*trace_dump)(void);
+
+	/*
+	 * tc_UserData belongs to the application as much as to us, so its
+	 * value is only believed when magic and self match and parent is the
+	 * running task (cc_get_ud).
+	 */
+	ULONG magic;
+	struct cc_ud *self;
+	struct cc_ud *root;
+	struct cc_ud *sess_next; /* library-wide list, changed under Forbid() */
+	/* Stack bounds: tell a live task from a new one at the same address. */
+	APTR sp_lower;
+	APTR sp_upper;
+	/* A FILE* call hit a stale fd while the stream was locked; panic
+	 * once the lock is gone.
+	 */
+	short late_panic;
+	short sess_pad;
+	/* chdir(): the directory lock we started with is not ours to UnLock. */
+	LONG cwd_changed;
+	BPTR cwd_orig;
+	BPTR cwd_ours;
+
+	/* Root session only. */
+	LONG users;     /* tasks using this root, itself included */
+	LONG threaded;  /* set by the first join, never cleared */
+	struct SignalSemaphore lock;
+	cc_SessTab *tab;
+	UWORD sweep;
+	UWORD root_pad;
 } cc_task_UserData;
 
 /* div()/ldiv() result (ISO C layout; filled via LVO result pointer). */
@@ -311,26 +430,70 @@ extern struct DosLibrary *DOSBase;
 extern struct Library *UtilityBase;
 extern APTR SegList;
 
+/*
+ * Opened on first use by whichever task needs them, then kept until
+ * expunge.  Opening and closing them per call let one program close the
+ * base another was using.
+ */
+void cc_locale_close_lib(void);
+
 /* Shared ctype table exported via SetupSTDIO's type pointer ("C" locale). */
 extern UBYTE cc_ctype_tab[257];
 
-/* Console Break / AmigaDOS Break command (Ctrl-C..F). */
+/*
+ * All four AmigaDOS break signals: what SignalBreak() may assert and what
+ * kill() sends a child.
+ */
 #define CC_BREAK_MASK \
 	(SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F)
 
-cc_task_UserData *cc_get_ud(void);
-void cc_set_errno(LONG err);
-LONG cc_get_errno(void);
+/*
+ * The one that ends the program.  Ctrl-D, E and F have other established
+ * uses (Ctrl-D stops a script, Ctrl-F raises a commodity) and stay pending
+ * for the application.
+ */
+#define CC_BREAK_ABORT SIGBREAKF_CTRL_C
 
 /*
- * Break poll (SAS __chkabort model for shared LVOs).  Watches
- * CC_BREAK_MASK (Ctrl-C..F).  Clears pending bits and calls
- * ud->abort_func(20) when armed.  When abort_func is NULL, leaves bits
- * set (no session / ClearSTDIO disarmed).  Leaf LVOs that never call
- * cc_get_ud() should call cc_check_break() at entry; cc_get_ud() polls
- * too.  CheckBreak LVO is the companion-callable form of cc_poll_break.
+ * This task's session, or NULL.  Never polls Ctrl-C.  Falls back to the
+ * library's own session list when the application has replaced tc_UserData.
+ */
+cc_task_UserData *cc_get_ud(void);
+/* True if p is a live session block, whoever owns it. */
+LONG cc_ud_valid(APTR p);
+void cc_session_add(cc_task_UserData *ud);
+void cc_session_remove(cc_task_UserData *ud);
+
+/*
+ * Root session lock.  A no-op while the program has a single task.  The
+ * answer cannot change between cc_lock and cc_unlock, because the first
+ * thread can only join while that single task waits in pthread_create().
  *
- * After Wait(...|CC_BREAK_MASK), bits are already cleared - call
+ * Order: stream lock, then session lock.  Never hold either across
+ * cc_panic() or cc_check_break(): both may end the task.
+ */
+void cc_lock(cc_task_UserData *ud);
+void cc_unlock(cc_task_UserData *ud);
+
+void cc_set_errno(LONG err);
+LONG cc_get_errno(void);
+/* dos.library error code -> errno value. */
+LONG cc_errno_from_ioerr(LONG ioerr);
+/*
+ * Record a failed dos.library call.  Pass IoErr() taken straight after the
+ * call, before any UnLock/Close; IoErr() is put back for the caller.
+ */
+void cc_fail_io(LONG ioerr);
+
+/*
+ * Break poll.  Watches CC_BREAK_ABORT, clears it and calls
+ * ud->abort_func(20) when armed; when abort_func is NULL the bit stays set.
+ *
+ * Only LVOs that do I/O or wait may call this.  A string or heap function
+ * is called from places that must not be left half way: under Forbid(),
+ * holding a system semaphore, inside a hook.
+ *
+ * After Wait(...|CC_BREAK_ABORT) the bit is already cleared - call
  * cc_raise_ctrl_c() instead of cc_check_break().
  */
 ULONG cc_poll_break(void);
@@ -353,21 +516,92 @@ void cc_raise_ctrl_c(void);
  */
 void cc_panic(LONG code);
 
-/* Capability resolve: membership on session registries (+ magic). */
-cc_FileDesc *cc_fd_from_list(cc_task_UserData *ud, LONG fd);
-cc_FILE *cc_file_from_list(cc_task_UserData *ud, APTR stream);
+/*
+ * True if n is linked on list.  Constant time: a linked node is the one its
+ * predecessor (or the list head) points at.  Reads n, so the caller must
+ * have checked that its address is aligned and mapped.
+ */
+LONG cc_node_linked(cc_list *list, cc_node *n);
+
+/* Park a dead block; frees the oldest one.  Session lock held. */
+void cc_quarantine(cc_task_UserData *root, APTR mem, ULONG size, UWORD *pins);
+
+/* ---- file descriptors (io.c) --------------------------------------- */
+
+/* Session lock held.  New descriptor object with no slot yet. */
+cc_FileDesc *cc_fd_new(cc_task_UserData *root, BPTR fh, short mode);
+/* Session lock held.  Give desc a slot (want, or any free one); -1 if full. */
+LONG cc_fd_bind(cc_task_UserData *root, cc_FileDesc *desc, LONG want);
+/*
+ * Resolve and pin a descriptor for one I/O call.  -1, and 0..2 when not
+ * open, are EBADF.  Anything else that does not match is a stale or invented
+ * descriptor: EBADF plus panic, or ud->late_panic when quiet.
+ */
+cc_FileDesc *cc_fd_enter(cc_task_UserData *ud, LONG fd, LONG quiet);
+void cc_fd_leave(cc_task_UserData *ud, cc_FileDesc *desc);
+
+/* Bodies of open/close/read/write/lseek/isatty without the break poll. */
+LONG cc_open_fd(cc_task_UserData *ud, STRPTR name, ULONG flags, LONG want);
+LONG cc_close_fd(cc_task_UserData *ud, LONG fd, LONG quiet);
+LONG cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet);
+LONG cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet);
+LONG cc_seek_fd(cc_task_UserData *ud, LONG fd, LONG offset, ULONG whence,
+	LONG quiet);
+LONG cc_isatty_fd(cc_task_UserData *ud, LONG fd, LONG quiet);
+
+/* Undo chdir() when the session ends. */
+void cc_restore_cwd(cc_task_UserData *ud);
+
+/* ---- streams (stdio.c) --------------------------------------------- */
+
+/*
+ * Resolve a FILE* and lock it.  NULL -> EINVAL.  Forged or closed -> EBADF
+ * and panic.  cc_file_leave() runs any panic deferred while it was locked.
+ */
+cc_FILE *cc_file_enter(cc_task_UserData *ud, APTR stream);
+void cc_file_leave(cc_task_UserData *ud, cc_FILE *fp);
+/* Session lock held.  Unopened stream linked on StreamFiles, or NULL. */
+cc_FILE *cc_file_new(cc_task_UserData *root);
+/* Entered stream: one character. */
+LONG cc_getc_fp(cc_task_UserData *ud, cc_FILE *fp);
+LONG cc_ungetc_fp(cc_FILE *fp, LONG c);
+LONG cc_putc_fp(cc_task_UserData *ud, cc_FILE *fp, LONG c);
+/*
+ * Flush every dirty stream of the program.  try != 0 skips streams another
+ * thread has locked (it may be blocked reading a console).
+ */
+LONG cc_flush_all(cc_task_UserData *ud, LONG try);
+/* Close every stream and descriptor of the program. */
+void cc_close_all(cc_task_UserData *ud);
+/* Program-wide stdin/stdout/stderr as they are now (NULL if closed). */
+#define CC_STD_IN  0
+#define CC_STD_OUT 1
+#define CC_STD_ERR 2
+cc_FILE *cc_std_stream(cc_task_UserData *ud, LONG which);
+
+/* DIR* -> block if on open_dirs, else EBADF (and panic unless NULL). */
 cc_DIR *cc_dir_from_list(cc_task_UserData *ud, APTR dirp);
-cc_DIR *cc_dir_from_list(cc_task_UserData *ud, APTR dirp);
+
+/* malloc() pointer -> its MemBlk, or NULL.  Session lock held. */
 cc_MemBlk *cc_blk_from_malloc_ptr(cc_task_UserData *ud, APTR ptr);
 
 /*
- * C string / buffer validation (same shape as printf %s).
- * NULL is a sentinel: the LVO sets EINVAL and does not call these.
- * Unmapped (TypeOfMem 0) or no NUL in CC_STR_PROBE -> EINVAL + panic, 0.
+ * C string / buffer validation.  NULL is a sentinel: the LVO sets EINVAL and
+ * does not call these.  Running into an address where no memory answers is a
+ * programming error: EINVAL + panic, result 0.  Length is not limited.
+ *
+ * cc_addr_readable also accepts Kickstart ROM and expansion board space
+ * (graphics card memory), which TypeOfMem() does not know about.
  */
-#define CC_STR_PROBE 1024L
+LONG cc_addr_readable(APTR p);
+/* Length of s, at most max; -1 if it runs into unmapped memory.  Silent. */
+LONG cc_str_measure(STRPTR s, ULONG max);
 LONG cc_str_mapped(STRPTR s);
 LONG cc_str_arg(STRPTR s);
+/* As cc_str_arg, for functions that read at most n bytes of s. */
+LONG cc_strn_arg(STRPTR s, ULONG n);
+/* First and last byte readable; silent, for use under a stream lock. */
+LONG cc_buf_ok(APTR p, ULONG n);
 LONG cc_buf_mapped(APTR p, ULONG n);
 LONG cc_buf_arg(APTR p, ULONG n);
 

@@ -9,7 +9,59 @@
 #include <exec/types.h>
 #include <proto/cclib.h>
 #include <libraries/cclib.h>
+#include <errno.h>
 #include "cctest_util.h"
+
+static void
+ct_path_regress(void)
+{
+	char home[256];
+	char here[256];
+	char file[40];
+	LONG fd;
+	LONG rc;
+
+	home[0] = '\0';
+	(void)getcwd(home, (LONG)sizeof(home));
+
+	strcpy(file, (STRPTR)"T:cctest_chdir_f");
+	fd = creat(file, 0);
+	if (fd >= 0L)
+		close(fd);
+	errno = 0;
+	rc = chdir(file);
+	ct_check_true((STRPTR)"path", (STRPTR)"chdir_file",
+		(STRPTR)"chdir(file)",
+		(STRPTR)"chdir to a file must fail with ENOTDIR",
+		rc == -1L && errno == ENOTDIR);
+	remove(file);
+
+	errno = 0;
+	rc = chdir((STRPTR)"T:cctest_no_such_dir");
+	ct_check_true((STRPTR)"path", (STRPTR)"chdir_missing",
+		(STRPTR)"chdir(missing)",
+		(STRPTR)"chdir to a missing directory must fail with ENOENT",
+		rc == -1L && errno == ENOENT);
+
+	here[0] = '\0';
+	(void)getcwd(here, (LONG)sizeof(here));
+	ct_check_true((STRPTR)"path", (STRPTR)"chdir_failed_stays",
+		(STRPTR)"getcwd after failed chdir",
+		(STRPTR)"a failed chdir must leave the directory alone",
+		strcmp(home, here) == 0);
+
+	/* Each step frees only the lock the previous step made. */
+	(void)chdir((STRPTR)"T:");
+	(void)chdir((STRPTR)"LIBS:");
+	(void)chdir((STRPTR)"T:");
+	rc = chdir(home);
+	here[0] = '\0';
+	(void)getcwd(here, (LONG)sizeof(here));
+	ct_check_true((STRPTR)"path", (STRPTR)"chdir_chain",
+		(STRPTR)"chdir T: LIBS: T: and back",
+		(STRPTR)"repeated chdir must end in the starting directory",
+		rc == 0L && strcmp(home, here) == 0);
+}
 
 void
 ct_suite_path(void)
@@ -77,4 +129,6 @@ ct_suite_path(void)
 			(STRPTR)"rmdir must remove the directory just created",
 			0, rc2);
 	}
+
+	ct_path_regress();
 }

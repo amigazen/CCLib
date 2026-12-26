@@ -19,11 +19,17 @@
 #include "cclib_funcs.h"
 
 /*
- * Probe used to decide whether an unbounded %s argument is a C string.
- * A NUL inside this window is accepted; no NUL is EINVAL + panic, not a
- * truncated dump of whatever the pointer walks into.
+ * cc_dofmt() result for a %s argument that runs into unmapped memory.  The
+ * caller reports it with fmt_bad_string() after letting go of the stream:
+ * a panic may end the task, and the stream must not stay locked.
  */
-#define CC_FMT_S_MAX CC_STR_PROBE
+#define CC_FMT_BAD_S (-2L)
+
+static void fmt_bad_string(void)
+{
+	cc_set_errno(CC_EINVAL);
+	cc_panic(20L);
+}
 
 typedef void (*fmt_put_t)(UBYTE ch, APTR data);
 
@@ -44,7 +50,8 @@ typedef struct
 
 typedef struct
 {
-	cc_FILE *fp;
+	cc_task_UserData *ud;
+	cc_FILE *fp; /* entered */
 	LONG count;
 	LONG err;
 } fmt_file_ctx;
@@ -96,7 +103,7 @@ static void fmt_put_file(UBYTE ch, APTR data)
 		return;
 	if (ctx->err)
 		return;
-	if (putc((LONG)ch, (APTR)ctx->fp) == (LONG)CC_EOF)
+	if (cc_putc_fp(ctx->ud, ctx->fp, (LONG)ch) == (LONG)CC_EOF)
 	{
 		ctx->err = 1;
 		return;
@@ -333,7 +340,6 @@ static LONG cc_dofmt(fmt_put_t put, APTR data, STRPTR format, APTR args)
 		{
 			LONG pad;
 			LONG i;
-			LONG cap;
 
 			fmt_arg_long(&argp, &val);
 			sp = (STRPTR)val;
@@ -344,21 +350,19 @@ static LONG cc_dofmt(fmt_put_t put, APTR data, STRPTR format, APTR args)
 				sp = (STRPTR)"(null)";
 				n = 6;
 			}
-			else if (!cc_str_mapped(sp))
-			{
-				put((UBYTE)0, data);
-				return -1L;
-			}
 			else
 			{
-				if (prec < 0)
-					cap = CC_FMT_S_MAX;
-				else
-					cap = prec;
-
-				n = 0;
-				while (n < cap && sp[n] != '\0')
-					n++;
+				/*
+				 * With a precision the argument need not be
+				 * terminated: read no further than allowed.
+				 */
+				n = cc_str_measure(sp, prec < 0
+					? 0x7FFFFFFFUL : (ULONG)prec);
+				if (n < 0L)
+				{
+					put((UBYTE)0, data);
+					return CC_FMT_BAD_S;
+				}
 			}
 
 			pad = width - n;
@@ -451,7 +455,6 @@ LONG __ASM__ __SAVE_DS__ vsprintf(
 	__REG__(a2, APTR args))
 {
 	fmt_str_ctx ctx;
-	cc_check_break();
 
 	if (s == (STRPTR)NULL || format == (STRPTR)NULL)
 	{
@@ -462,7 +465,10 @@ LONG __ASM__ __SAVE_DS__ vsprintf(
 	ctx.ptr = s;
 	ctx.count = 0L;
 	if (cc_dofmt(fmt_put_str, (APTR)&ctx, format, args) < 0L)
+	{
+		fmt_bad_string();
 		return -1L;
+	}
 	return ctx.count;
 }
 
@@ -475,7 +481,6 @@ LONG __ASM__ __SAVE_DS__ sprintf(
 	__REG__(a1, STRPTR format),
 	__REG__(a2, APTR args))
 {
-	cc_check_break();
 	return vsprintf(s, format, args);
 }
 
@@ -496,7 +501,6 @@ LONG __ASM__ __SAVE_DS__ cc_vsnprintf(
 	__REG__(a2, APTR args))
 {
 	fmt_strn_ctx ctx;
-	cc_check_break();
 
 	if (format == (STRPTR)NULL)
 	{
@@ -514,7 +518,10 @@ LONG __ASM__ __SAVE_DS__ cc_vsnprintf(
 	ctx.stored = 0UL;
 	ctx.count = 0L;
 	if (cc_dofmt(fmt_put_strn, (APTR)&ctx, format, args) < 0L)
+	{
+		fmt_bad_string();
 		return -1L;
+	}
 	return ctx.count;
 }
 
@@ -526,6 +533,8 @@ LONG __ASM__ __SAVE_DS__ vfprintf(
 	fmt_file_ctx ctx;
 	cc_task_UserData *ud;
 	cc_FILE *fp;
+	LONG rc;
+
 	cc_check_break();
 
 	if (format == (STRPTR)NULL)
@@ -534,15 +543,24 @@ LONG __ASM__ __SAVE_DS__ vfprintf(
 		return -1L;
 	}
 	ud = cc_get_ud();
-	fp = cc_file_from_list(ud, stream);
+	fp = cc_file_enter(ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return -1L;
 
+	/* The stream stays ours for the whole call, so that output from two
+	 * threads does not mix inside a line.
+	 */
+	ctx.ud = ud;
 	ctx.fp = fp;
 	ctx.count = 0L;
 	ctx.err = 0L;
-	if (cc_dofmt(fmt_put_file, (APTR)&ctx, format, args) < 0L)
+	rc = cc_dofmt(fmt_put_file, (APTR)&ctx, format, args);
+	cc_file_leave(ud, fp);
+	if (rc < 0L)
+	{
+		fmt_bad_string();
 		return -1L;
+	}
 	if (ctx.err)
 		return -1L;
 	return ctx.count;
@@ -554,7 +572,6 @@ LONG __ASM__ __SAVE_DS__ fprintf(
 	__REG__(a2, APTR args))
 {
 	/* Client tagcall: A2 = &first stack vararg. */
-	cc_check_break();
 	return vfprintf(stream, format, args);
 }
 
@@ -562,15 +579,12 @@ LONG __ASM__ __SAVE_DS__ vprintf(
 	__REG__(a0, STRPTR format),
 	__REG__(a1, APTR args))
 {
-	cc_task_UserData *ud;
-	cc_check_break();
+	cc_FILE *fp;
 
-	ud = cc_get_ud();
-	if (ud == (cc_task_UserData *)NULL
-	    || ud->stdout_p == (cc_FILE **)NULL
-	    || *ud->stdout_p == (cc_FILE *)NULL)
+	fp = cc_std_stream(cc_get_ud(), CC_STD_OUT);
+	if (fp == (cc_FILE *)NULL)
 		return -1L;
-	return vfprintf((APTR)*ud->stdout_p, format, args);
+	return vfprintf((APTR)fp, format, args);
 }
 
 LONG __ASM__ __SAVE_DS__ printf(
@@ -578,7 +592,6 @@ LONG __ASM__ __SAVE_DS__ printf(
 	__REG__(a1, APTR args))
 {
 	/* Client tagcall: A1 = &first stack vararg. */
-	cc_check_break();
 	return vprintf(format, args);
 }
 
@@ -587,9 +600,11 @@ LONG __ASM__ __SAVE_DS__ printf(
 typedef struct
 {
 	STRPTR sp;
-	cc_FILE *fp;
+	cc_task_UserData *ud;
+	cc_FILE *fp; /* entered, or NULL for sscanf */
 	LONG chars;
 	LONG ungot;
+	LONG bad;    /* unmapped destination: panic once unlocked */
 } scan_ctx;
 
 static LONG scan_getc(scan_ctx *sc)
@@ -616,7 +631,7 @@ static LONG scan_getc(scan_ctx *sc)
 
 	if (sc->fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
-	c = getc((APTR)sc->fp);
+	c = cc_getc_fp(sc->ud, sc->fp);
 	if (c != (LONG)CC_EOF)
 		sc->chars++;
 	return c;
@@ -667,14 +682,19 @@ static APTR scan_arg(APTR *argp)
 	return v;
 }
 
-static LONG scan_dest_ok(APTR dest)
+static LONG scan_dest_ok(scan_ctx *sc, APTR dest)
 {
 	if (dest == (APTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
 		return 0L;
 	}
-	return cc_buf_mapped(dest, 1UL);
+	if (!cc_buf_ok(dest, 1UL))
+	{
+		sc->bad = 1L;
+		return 0L;
+	}
+	return 1L;
 }
 
 static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
@@ -697,12 +717,10 @@ static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
 	char nbuf[64];
 	LONG ni;
 	DOUBLE dv;
-	APTR math;
 
 	fmt = format;
 	argp = args;
 	assigned = 0L;
-	math = cc_get_mathbase();
 
 	while (*fmt)
 	{
@@ -778,7 +796,7 @@ static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
 			if (!suppress)
 			{
 				dest = scan_arg(&argp);
-				if (!scan_dest_ok(dest))
+				if (!scan_dest_ok(sc, dest))
 					return (LONG)CC_EOF;
 				if (isshort)
 					*(short *)dest = (short)sc->chars;
@@ -795,7 +813,7 @@ static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
 			if (!suppress)
 			{
 				dest = scan_arg(&argp);
-				if (!scan_dest_ok(dest))
+				if (!scan_dest_ok(sc, dest))
 					return (LONG)CC_EOF;
 			}
 			else
@@ -824,7 +842,7 @@ static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
 			if (!suppress)
 			{
 				dest = scan_arg(&argp);
-				if (!scan_dest_ok(dest))
+				if (!scan_dest_ok(sc, dest))
 					return (LONG)CC_EOF;
 			}
 			else
@@ -917,7 +935,7 @@ static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
 			if (!suppress)
 			{
 				dest = scan_arg(&argp);
-				if (!scan_dest_ok(dest))
+				if (!scan_dest_ok(sc, dest))
 					return (LONG)CC_EOF;
 				if (isshort)
 					*(short *)dest = (short)val;
@@ -999,12 +1017,9 @@ static LONG cc_doscan(scan_ctx *sc, STRPTR format, APTR args)
 			if (!suppress)
 			{
 				dest = scan_arg(&argp);
-				if (!scan_dest_ok(dest))
+				if (!scan_dest_ok(sc, dest))
 					return (LONG)CC_EOF;
-				if (math != (APTR)NULL)
-					dv = cc_atof_ieee(math, nbuf);
-				else
-					dv = atof(nbuf);
+				dv = atof(nbuf);
 				*(DOUBLE *)dest = dv;
 				assigned++;
 			}
@@ -1023,7 +1038,7 @@ LONG __ASM__ __SAVE_DS__ sscanf(
 	__REG__(a2, APTR args))
 {
 	scan_ctx sc;
-	cc_check_break();
+	LONG rc;
 
 	if (s == (STRPTR)NULL || format == (STRPTR)NULL)
 	{
@@ -1034,10 +1049,15 @@ LONG __ASM__ __SAVE_DS__ sscanf(
 		return (LONG)CC_EOF;
 
 	sc.sp = s;
+	sc.ud = (cc_task_UserData *)NULL;
 	sc.fp = (cc_FILE *)NULL;
 	sc.chars = 0L;
 	sc.ungot = -1L;
-	return cc_doscan(&sc, format, args);
+	sc.bad = 0L;
+	rc = cc_doscan(&sc, format, args);
+	if (sc.bad)
+		fmt_bad_string();
+	return rc;
 }
 
 LONG __ASM__ __SAVE_DS__ fscanf(
@@ -1048,8 +1068,9 @@ LONG __ASM__ __SAVE_DS__ fscanf(
 	scan_ctx sc;
 	cc_task_UserData *ud;
 	cc_FILE *fp;
-	cc_check_break();
+	LONG rc;
 
+	cc_check_break();
 	if (format == (STRPTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
@@ -1059,37 +1080,45 @@ LONG __ASM__ __SAVE_DS__ fscanf(
 		return (LONG)CC_EOF;
 
 	ud = cc_get_ud();
-	fp = cc_file_from_list(ud, stream);
+	fp = cc_file_enter(ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 
 	sc.sp = (STRPTR)NULL;
+	sc.ud = ud;
 	sc.fp = fp;
 	sc.chars = 0L;
 	sc.ungot = -1L;
-	return cc_doscan(&sc, format, args);
+	sc.bad = 0L;
+	rc = cc_doscan(&sc, format, args);
+	/*
+	 * The character that ended the last field belongs to whoever reads
+	 * next.  It came from this buffer, so there is room to put it back.
+	 */
+	if (sc.ungot >= 0L)
+		(void)cc_ungetc_fp(fp, sc.ungot);
+	cc_file_leave(ud, fp);
+	if (sc.bad)
+		fmt_bad_string();
+	return rc;
 }
 
 LONG __ASM__ __SAVE_DS__ scanf(
 	__REG__(a0, STRPTR format),
 	__REG__(a1, APTR args))
 {
-	cc_task_UserData *ud;
-	cc_check_break();
+	cc_FILE *fp;
 
-	ud = cc_get_ud();
-	if (ud == (cc_task_UserData *)NULL
-	    || ud->stdin_p == (cc_FILE **)NULL
-	    || *ud->stdin_p == (cc_FILE *)NULL)
+	fp = cc_std_stream(cc_get_ud(), CC_STD_IN);
+	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
-	return fscanf((APTR)*ud->stdin_p, format, args);
+	return fscanf((APTR)fp, format, args);
 }
 
 LONG __ASM__ __SAVE_DS__ vscanf(
 	__REG__(a0, STRPTR format),
 	__REG__(a1, APTR args))
 {
-	cc_check_break();
 	return scanf(format, args);
 }
 
@@ -1098,7 +1127,6 @@ LONG __ASM__ __SAVE_DS__ vfscanf(
 	__REG__(a1, STRPTR format),
 	__REG__(a2, APTR args))
 {
-	cc_check_break();
 	return fscanf(stream, format, args);
 }
 
@@ -1107,6 +1135,5 @@ LONG __ASM__ __SAVE_DS__ vsscanf(
 	__REG__(a1, STRPTR format),
 	__REG__(a2, APTR args))
 {
-	cc_check_break();
 	return sscanf(s, format, args);
 }

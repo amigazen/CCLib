@@ -81,6 +81,8 @@ STRPTR __ASM__ __SAVE_DS__ scdir(
 		{
 			MatchEnd(ap);
 			FreeMem(ap, apsize);
+			if (err != ERROR_NO_MORE_ENTRIES)
+				cc_fail_io(err);
 			return NULL;
 		}
 
@@ -96,6 +98,8 @@ STRPTR __ASM__ __SAVE_DS__ scdir(
 		MatchEnd(ap);
 		FreeMem(ap, apsize);
 		ud->scdir_mem = NULL;
+		if (err != ERROR_NO_MORE_ENTRIES)
+			cc_fail_io(err);
 		return NULL;
 	}
 	return ap->ap_Info.fib_FileName;
@@ -106,7 +110,6 @@ void __ASM__ __SAVE_DS__ scdir_clean(void)
 	cc_task_UserData *ud;
 	struct AnchorPath *ap;
 	ULONG apsize;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == NULL || ud->scdir_mem == NULL)
@@ -130,7 +133,6 @@ LONG __ASM__ __SAVE_DS__ setenv(
 	 * Wrap dos SetVar / DeleteVar (see dos.library autodocs).
 	 * Prefer GVF_LOCAL_ONLY - SetVar's default is local-to-process.
 	 */
-	cc_check_break();
 	if (name == NULL)
 	{
 		cc_set_errno(CC_EINVAL);
@@ -154,7 +156,7 @@ LONG __ASM__ __SAVE_DS__ setenv(
 	ok = SetVar(name, value, -1L, GVF_LOCAL_ONLY);
 	if (!ok)
 	{
-		cc_set_errno(CC_ENOMEM);
+		cc_fail_io(IoErr());
 		return -1L;
 	}
 	return 0L;
@@ -168,7 +170,6 @@ LONG __ASM__ __SAVE_DS__ unsetenv(
 	 * POSIX unsetenv via DeleteVar.  Drop the local var first; also
 	 * clear a global ENV: copy so getenv's default lookup cannot see it.
 	 */
-	cc_check_break();
 	if (name == NULL || name[0] == '\0')
 	{
 		cc_set_errno(CC_EINVAL);
@@ -186,7 +187,6 @@ STRPTR __ASM__ __SAVE_DS__ getenv(
 	cc_task_UserData *ud;
 	STRPTR buf;
 	LONG len;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == NULL || name == NULL)

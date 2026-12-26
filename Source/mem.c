@@ -17,7 +17,6 @@ LONG __ASM__ __SAVE_DS__ bcmp(
 	__REG__(d0, LONG len))
 {
 	/* BSD name; same ordered compare as memcmp. */
-	cc_check_break();
 
 	return memcmp(b1, b2, len);
 }
@@ -28,7 +27,6 @@ void __ASM__ __SAVE_DS__ bcopy(
 	__REG__(d0, LONG len))
 {
 	/* BSD arg order (src, dst); overlap-safe via memmove. */
-	cc_check_break();
 
 	(void)memmove(dst, src, len);
 }
@@ -37,7 +35,6 @@ void __ASM__ __SAVE_DS__ bzero(
 	__REG__(a0, APTR b),
 	__REG__(d0, LONG len))
 {
-	cc_check_break();
 	(void)memset(b, 0, len);
 }
 
@@ -51,7 +48,6 @@ APTR __ASM__ __SAVE_DS__ memmove(
 	LONG i;
 
 	/* C89 memmove: overlap-safe; CopyMem when regions do not overlap. */
-	cc_check_break();
 	if (n > 0L && (!cc_buf_arg(dst, (ULONG)n) || !cc_buf_arg(src, (ULONG)n)))
 		return dst;
 
@@ -86,7 +82,7 @@ APTR __ASM__ __SAVE_DS__ memccpy(
 	UBYTE *s;
 	UBYTE stop;
 	LONG i;
-	cc_check_break();
+
 	if (n > 0L && (!cc_buf_arg(dst, (ULONG)n) || !cc_buf_arg(src, (ULONG)n)))
 		return (APTR)NULL;
 
@@ -109,7 +105,7 @@ APTR __ASM__ __SAVE_DS__ memchr(
 	UBYTE *p;
 	UBYTE ch;
 	LONG i;
-	cc_check_break();
+
 	if (n > 0L && !cc_buf_arg(b, (ULONG)n))
 		return (APTR)NULL;
 
@@ -132,7 +128,7 @@ LONG __ASM__ __SAVE_DS__ memcmp(
 	LONG i;
 	LONG c1;
 	LONG c2;
-	cc_check_break();
+
 	if (n > 0L && (!cc_buf_arg(b1, (ULONG)n) || !cc_buf_arg(b2, (ULONG)n)))
 		return 0L;
 
@@ -154,7 +150,6 @@ APTR __ASM__ __SAVE_DS__ memcpy(
 	__REG__(a1, APTR src),
 	__REG__(d0, LONG n))
 {
-	cc_check_break();
 	if (n > 0L && (!cc_buf_arg(dst, (ULONG)n) || !cc_buf_arg(src, (ULONG)n)))
 		return dst;
 	if (n > 0 && dst != src) {
@@ -179,7 +174,6 @@ APTR __ASM__ __SAVE_DS__ memmem(
 	LONG j;
 
 	/* Pure C byte search (like strstr over a counted region). */
-	cc_check_break();
 
 	if (haystack == (APTR)NULL || needle == (APTR)NULL
 	    || hlen < 0L || nlen < 0L)
@@ -229,7 +223,6 @@ APTR __ASM__ __SAVE_DS__ memset(
 	 * BltClear is chip/blitter-only and needs graphics.library - not used
 	 * in general libc; call BltClear directly for large chip buffers.
 	 */
-	cc_check_break();
 	if (n > 0L && !cc_buf_arg(b, (ULONG)n))
 		return b;
 
@@ -294,7 +287,7 @@ void __ASM__ __SAVE_DS__ memswap(
 	UBYTE *p2;
 	UBYTE tmp;
 	LONG i;
-	cc_check_break();
+
 	if (n > 0L && (!cc_buf_arg(b1, (ULONG)n) || !cc_buf_arg(b2, (ULONG)n)))
 		return;
 

@@ -76,7 +76,6 @@ STRPTR __ASM__ __SAVE_DS__ index(
 	__REG__(d0, LONG c))
 {
 	/* BSD name; same as strchr. */
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return (STRPTR)NULL;
 	return cc_strchr(s, c);
@@ -87,7 +86,6 @@ STRPTR __ASM__ __SAVE_DS__ rindex(
 	__REG__(d0, LONG c))
 {
 	/* BSD name; same as strrchr. */
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return (STRPTR)NULL;
 	return cc_strrchr(s, c);
@@ -99,7 +97,7 @@ STRPTR __ASM__ __SAVE_DS__ strupr(
 	UBYTE *p;
 
 	cc_task_UserData *ud;
-	cc_check_break();
+
 	if (!cc_str_arg(s))
 		return s;
 
@@ -121,7 +119,6 @@ STRPTR __ASM__ __SAVE_DS__ stpcrlf(
 	UBYTE *p;
 
 	/* CClib extension: truncate at first CR or LF (Pure C). */
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return s;
 
@@ -145,7 +142,6 @@ STRPTR __ASM__ __SAVE_DS__ strcat(
 	UBYTE *d;
 
 	/* Append via Strncpy at the existing NUL (same unlimited assumption). */
-	cc_check_break();
 	if (!cc_str_arg(dst) || !cc_str_arg(src))
 		return dst;
 
@@ -160,7 +156,6 @@ STRPTR __ASM__ __SAVE_DS__ strchr(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return (STRPTR)NULL;
 	return cc_strchr(s, c);
@@ -174,7 +169,6 @@ LONG __ASM__ __SAVE_DS__ strcmp(
 	UBYTE *p2;
 
 	/* Pure C (case-sensitive; Stricmp is case-insensitive only). */
-	cc_check_break();
 	if (!cc_str_arg(s1) || !cc_str_arg(s2))
 		return 0L;
 
@@ -200,8 +194,7 @@ STRPTR __ASM__ __SAVE_DS__ strcpy(
 	 * no buffer size, so pass ULONG_MAX (caller must supply room).
 	 * Return dst for C semantics (Strncpy returns end-of-string or NULL).
 	 */
-	cc_check_break();
-	if (!cc_str_arg(dst) || !cc_str_arg(src))
+	if (!cc_buf_arg((APTR)dst, 1UL) || !cc_str_arg(src))
 		return dst;
 	(void)Strncpy((UBYTE *)dst, (UBYTE *)src, (ULONG)~0UL);
 	return dst;
@@ -215,7 +208,7 @@ LONG __ASM__ __SAVE_DS__ strcspn(
 	UBYTE *r;
 	LONG n;
 	UBYTE found;
-	cc_check_break();
+
 	if (!cc_str_arg(s) || !cc_str_arg(reject))
 		return 0L;
 
@@ -252,7 +245,6 @@ LONG __ASM__ __SAVE_DS__ strlen(
 	LONG n;
 
 	/* Pure C - no strlen in AmigaOS 3.x utility.library. */
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return 0L;
 
@@ -278,8 +270,7 @@ STRPTR __ASM__ __SAVE_DS__ strncat(
 	 * size, not C's "append at most n chars from src".
 	 * See https://developer.amigaos3.net/autodocs/utility.library/Strncat.html
 	 */
-	cc_check_break();
-	if (!cc_str_arg(dst) || (n > 0L && !cc_str_arg(src)))
+	if (!cc_str_arg(dst) || (n > 0L && !cc_strn_arg(src, (ULONG)n)))
 		return dst;
 	d = (UBYTE *)dst;
 	s = (UBYTE *)src;
@@ -300,7 +291,6 @@ LONG __ASM__ __SAVE_DS__ strcasecmp(
 	__REG__(a1, STRPTR s2))
 {
 	/* Case-insensitive compare via helper (Stricmp / locale ctype later). */
-	cc_check_break();
 	if (!cc_str_arg(s1) || !cc_str_arg(s2))
 		return 0L;
 
@@ -312,8 +302,9 @@ LONG __ASM__ __SAVE_DS__ strncasecmp(
 	__REG__(a1, STRPTR s2),
 	__REG__(d0, LONG n))
 {
-	cc_check_break();
-	if (!cc_str_arg(s1) || !cc_str_arg(s2))
+	if (n <= 0L)
+		return 0L;
+	if (!cc_strn_arg(s1, (ULONG)n) || !cc_strn_arg(s2, (ULONG)n))
 		return 0L;
 	return cc_str_ncasecmp(cc_get_ud(), s1, s2, n);
 }
@@ -323,7 +314,6 @@ STRPTR __ASM__ __SAVE_DS__ strdup(
 {
 	LONG len;
 	STRPTR d;
-	cc_check_break();
 
 	if (!cc_str_arg(s))
 		return (STRPTR)NULL;
@@ -342,14 +332,13 @@ STRPTR __ASM__ __SAVE_DS__ strndup(
 	LONG i;
 	LONG len;
 	STRPTR d;
-	cc_check_break();
 
 	if (s == (STRPTR)NULL || n < 0L)
 	{
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (n > 0L && !cc_buf_mapped((APTR)s, 1UL))
+	if (n > 0L && !cc_strn_arg(s, (ULONG)n))
 		return (STRPTR)NULL;
 	len = 0L;
 	while (len < n && s[len] != '\0')
@@ -372,11 +361,10 @@ LONG __ASM__ __SAVE_DS__ strnlen(
 	__REG__(d0, LONG maxlen))
 {
 	LONG i;
-	cc_check_break();
 
 	if (maxlen <= 0L)
 		return 0L;
-	if (!cc_str_arg(s))
+	if (!cc_strn_arg(s, (ULONG)maxlen))
 		return 0L;
 	i = 0L;
 	while (i < maxlen && s[i] != '\0')
@@ -392,9 +380,8 @@ STRPTR __ASM__ __SAVE_DS__ stpcpy(
 	UBYTE *s;
 
 	/* Like strcpy but returns pointer to the terminating NUL. */
-	cc_check_break();
 
-	if (!cc_str_arg(dst) || !cc_str_arg(src))
+	if (!cc_buf_arg((APTR)dst, 1UL) || !cc_str_arg(src))
 		return (STRPTR)NULL;
 	d = (UBYTE *)dst;
 	s = (UBYTE *)src;
@@ -423,13 +410,13 @@ STRPTR __ASM__ __SAVE_DS__ stpncpy(
 	 * short.  Return pointer to the last written byte (NUL if padded
 	 * or if a terminator was stored within n).
 	 */
-	cc_check_break();
 	if (n < 0L)
 	{
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (n > 0L && (!cc_buf_arg((APTR)dst, (ULONG)n) || !cc_str_arg(src)))
+	if (n > 0L && (!cc_buf_arg((APTR)dst, (ULONG)n)
+	    || !cc_strn_arg(src, (ULONG)n)))
 		return (STRPTR)NULL;
 	if (n == 0L)
 		return dst;
@@ -466,8 +453,8 @@ LONG __ASM__ __SAVE_DS__ strncmp(
 	 * Pure C for case-sensitive compare.  utility Strnicmp is
 	 * case-insensitive (maps to strncasecmp, not strncmp).
 	 */
-	cc_check_break();
-	if (n > 0L && (!cc_str_arg(s1) || !cc_str_arg(s2)))
+	if (n > 0L && (!cc_strn_arg(s1, (ULONG)n)
+	    || !cc_strn_arg(s2, (ULONG)n)))
 		return 0L;
 	p1 = (UBYTE *)s1;
 	p2 = (UBYTE *)s2;
@@ -504,13 +491,13 @@ STRPTR __ASM__ __SAVE_DS__ strncpy(
 	 * (no forced NUL when src is longer) and zero-pads when src is shorter.
 	 * See https://developer.amigaos3.net/autodocs/utility.library/Strncpy.html
 	 */
-	cc_check_break();
 	if (n == 0L)
 	{
 		if (dst != (STRPTR)NULL && !cc_buf_mapped((APTR)dst, 1UL))
 			return dst;
 	}
-	else if (!cc_buf_arg((APTR)dst, (ULONG)n) || !cc_str_arg(src))
+	else if (!cc_buf_arg((APTR)dst, (ULONG)n)
+	    || !cc_strn_arg(src, n > 0L ? (ULONG)n : 1UL))
 		return dst;
 	d = (UBYTE *)dst;
 	s = (UBYTE *)src;
@@ -541,7 +528,7 @@ STRPTR __ASM__ __SAVE_DS__ strpbrk(
 {
 	UBYTE *p;
 	UBYTE *a;
-	cc_check_break();
+
 	if (!cc_str_arg(s) || !cc_str_arg(accept))
 		return (STRPTR)NULL;
 
@@ -564,7 +551,6 @@ STRPTR __ASM__ __SAVE_DS__ strrchr(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return (STRPTR)NULL;
 	return cc_strrchr(s, c);
@@ -578,7 +564,7 @@ LONG __ASM__ __SAVE_DS__ strspn(
 	UBYTE *a;
 	LONG n;
 	UBYTE found;
-	cc_check_break();
+
 	if (!cc_str_arg(s) || !cc_str_arg(accept))
 		return 0L;
 
@@ -616,7 +602,7 @@ STRPTR __ASM__ __SAVE_DS__ strstr(
 	UBYTE *n;
 	UBYTE *p;
 	UBYTE *q;
-	cc_check_break();
+
 	if (!cc_str_arg(haystack) || !cc_str_arg(needle))
 		return (STRPTR)NULL;
 
@@ -653,7 +639,6 @@ STRPTR __ASM__ __SAVE_DS__ strtok(
 	UBYTE found;
 
 	/* Pure C; continuation pointer lives in per-task task_UserData. */
-	cc_check_break();
 	if (!cc_str_arg(delim))
 		return (STRPTR)NULL;
 	if (s != (STRPTR)NULL && !cc_str_mapped(s))
@@ -731,7 +716,6 @@ STRPTR __ASM__ __SAVE_DS__ strrv(
 	UBYTE tmp;
 
 	/* CClib extension (Pure C). */
-	cc_check_break();
 	if (!cc_str_arg(s))
 		return s;
 	if (*s == 0)
@@ -761,7 +745,6 @@ STRPTR __ASM__ __SAVE_DS__ strnrv(
 	LONG len;
 
 	/* CClib extension: reverse first n bytes (Pure C). */
-	cc_check_break();
 	if (n <= 0)
 		return s;
 	if (!cc_str_arg(s))
@@ -796,7 +779,6 @@ STRPTR __ASM__ __SAVE_DS__ bcpl_strcpy(
 	UBYTE i;
 
 	/* BCPL BSTR (BPTR) to C string via exec BADDR (Pure C over OS types). */
-	cc_check_break();
 	if (!cc_buf_arg((APTR)dst, 1UL))
 		return dst;
 
@@ -807,7 +789,7 @@ STRPTR __ASM__ __SAVE_DS__ bcpl_strcpy(
 		return dst;
 	}
 	b = (UBYTE *)BADDR(src);
-	if (TypeOfMem((APTR)b) == 0UL)
+	if (!cc_addr_readable((APTR)b))
 	{
 		cc_set_errno(CC_EINVAL);
 		cc_panic(20L);
@@ -835,7 +817,6 @@ ULONG __ASM__ __SAVE_DS__ strlcpy(
 	 * BSD strlcpy: buffer-size semantics (NUL-terminate when size>0).
 	 * utility Strncpy is equivalent; Pure C keeps the LVO self-contained.
 	 */
-	cc_check_break();
 	if (!cc_str_arg(src) || (size > 0UL && !cc_buf_arg((APTR)dst, size)))
 		return 0UL;
 	d = (UBYTE *)dst;
@@ -885,7 +866,7 @@ ULONG __ASM__ __SAVE_DS__ strlcat(
 	ULONG slen;
 	ULONG n;
 	ULONG i;
-	cc_check_break();
+
 	if (!cc_str_arg(src) || (size > 0UL && !cc_buf_arg((APTR)dst, size)))
 		return 0UL;
 
@@ -937,7 +918,7 @@ STRPTR __ASM__ __SAVE_DS__ strtok_r(
 	UBYTE *start;
 	UBYTE *d;
 	UBYTE found;
-	cc_check_break();
+
 	if (!cc_str_arg(delim))
 		return (STRPTR)NULL;
 	if (saveptr == (char **)NULL)
@@ -1019,7 +1000,7 @@ STRPTR __ASM__ __SAVE_DS__ strlwr(
 	UBYTE *p;
 
 	cc_task_UserData *ud;
-	cc_check_break();
+
 	if (!cc_str_arg(s))
 		return s;
 

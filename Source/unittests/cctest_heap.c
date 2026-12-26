@@ -10,6 +10,7 @@
 #include <exec/types.h>
 #include <proto/cclib.h>
 #include <libraries/cclib.h>
+#include <errno.h>
 #include "cctest_util.h"
 
 static UBYTE ct_be_static[64];
@@ -42,6 +43,63 @@ ct_heap_pattern_ok(APTR p, ULONG n, UBYTE fill)
 	if (n > 1UL && b[n - 1UL] != fill)
 		return 0;
 	return 1;
+}
+
+/* Sizes that used to wrap to 0 when rounded up, and free() order. */
+static void
+ct_heap_regress(void)
+{
+	APTR p;
+	APTR q;
+	APTR tab[64];
+	LONG i;
+	LONG ok;
+
+	errno = 0;
+	p = malloc(0xFFFFFFFFUL);
+	ct_check_true((STRPTR)"heap", (STRPTR)"malloc_minus1",
+		(STRPTR)"malloc(-1)",
+		(STRPTR)"an impossible size must return NULL with ENOMEM",
+		p == (APTR)NULL && errno == ENOMEM);
+
+	errno = 0;
+	p = malloc(0xFFFFFFF9UL);
+	ct_check_true((STRPTR)"heap", (STRPTR)"malloc_wrap",
+		(STRPTR)"malloc(0xFFFFFFF9)",
+		(STRPTR)"rounding must not wrap to a tiny block",
+		p == (APTR)NULL && errno == ENOMEM);
+
+	p = malloc(16UL);
+	if (p != (APTR)NULL)
+	{
+		memset(p, 0x5A, 16);
+		errno = 0;
+		q = realloc(p, 0xFFFFFFFFUL);
+		ct_check_true((STRPTR)"heap", (STRPTR)"realloc_minus1",
+			(STRPTR)"realloc(p, -1)",
+			(STRPTR)"a failed realloc must return NULL and leave p usable",
+			q == (APTR)NULL && errno == ENOMEM && ct_heap_pattern_ok(p, 16UL, 0x5A));
+		free(p);
+	}
+
+	/* First, last and middle of the block list. */
+	ok = 1L;
+	for (i = 0L; i < 64L; i++)
+	{
+		tab[i] = malloc((ULONG)(i + 1L));
+		if (tab[i] == (APTR)NULL)
+			ok = 0L;
+	}
+	ct_install_panic_hook();
+	for (i = 0L; i < 64L; i += 2L)
+		free(tab[i]);
+	for (i = 63L; i > 0L; i -= 2L)
+		free(tab[i]);
+	ct_check_true((STRPTR)"heap", (STRPTR)"free_any_order",
+		(STRPTR)"free of 64 blocks, even then odd",
+		(STRPTR)"valid blocks must be accepted in any order",
+		ok && ct_panic_hits == 0L);
+	ct_restore_panic_hook();
 }
 
 void
@@ -350,4 +408,6 @@ ct_suite_heap(void)
 			(STRPTR)"free of a valid malloc block must complete without fault",
 			1);
 	}
+
+	ct_heap_regress();
 }

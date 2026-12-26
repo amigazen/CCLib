@@ -8,11 +8,16 @@ cclib.library/ClearSTDIO
 cclib.library/closeall
 cclib.library/SetAbortFunc
 cclib.library/ClearAbortFunc
+cclib.library/CheckBreak
+cclib.library/SignalBreak
+cclib.library/SetPanicMode
+cclib.library/GetPanicMode
 cclib.library/SetupSTDIO
 cclib.library/strerror
 cclib.library/open
 cclib.library/close
 cclib.library/unlink
+cclib.library/remove
 cclib.library/stat
 cclib.library/rename
 cclib.library/read
@@ -21,6 +26,13 @@ cclib.library/creat
 cclib.library/lseek
 cclib.library/isatty
 cclib.library/access
+cclib.library/getcwd
+cclib.library/chdir
+cclib.library/realpath
+cclib.library/mkdir
+cclib.library/rmdir
+cclib.library/chmod
+cclib.library/utime
 cclib.library/fopen
 cclib.library/freopen
 cclib.library/fclose
@@ -28,12 +40,15 @@ cclib.library/fdopen
 cclib.library/getbuff
 cclib.library/setvbuf
 cclib.library/mktemp
+cclib.library/mkstemp
 cclib.library/tmpnam
 cclib.library/tmpfile
 cclib.library/putc
 cclib.library/aputc
+cclib.library/fputc
 cclib.library/getc
 cclib.library/agetc
+cclib.library/fgetc
 cclib.library/getchar
 cclib.library/ungetc
 cclib.library/putw
@@ -48,12 +63,17 @@ cclib.library/getw
 cclib.library/fread
 cclib.library/gets
 cclib.library/fgets
+cclib.library/getline
+cclib.library/getdelim
 cclib.library/fputs
 cclib.library/scanf
 cclib.library/printf
 cclib.library/fscanf
 cclib.library/fprintf
 cclib.library/sscanf
+cclib.library/vscanf
+cclib.library/vfscanf
+cclib.library/vsscanf
 cclib.library/sprintf
 cclib.library/_alloc
 cclib.library/_fre
@@ -81,8 +101,20 @@ cclib.library/remv_node
 cclib.library/atoi
 cclib.library/atol
 cclib.library/atof
+cclib.library/strtol
+cclib.library/strtoul
+cclib.library/strtod
+cclib.library/atoll
+cclib.library/strtoll
+cclib.library/strtoull
 cclib.library/ltoa
 cclib.library/stoa
+cclib.library/abs
+cclib.library/labs
+cclib.library/div
+cclib.library/ldiv
+cclib.library/rand
+cclib.library/srand
 cclib.library/bcmp
 cclib.library/bcopy
 cclib.library/bzero
@@ -90,34 +122,70 @@ cclib.library/memccpy
 cclib.library/memchr
 cclib.library/memcmp
 cclib.library/memcpy
+cclib.library/memmove
+cclib.library/memmem
 cclib.library/memset
 cclib.library/memswap
 cclib.library/index
 cclib.library/rindex
 cclib.library/strupr
+cclib.library/strlwr
 cclib.library/stpcrlf
 cclib.library/strcat
+cclib.library/strlcat
 cclib.library/strchr
 cclib.library/strcmp
 cclib.library/strcpy
+cclib.library/strlcpy
+cclib.library/stpcpy
+cclib.library/strdup
+cclib.library/strndup
 cclib.library/strcspn
 cclib.library/strlen
+cclib.library/strnlen
 cclib.library/strncat
 cclib.library/strcmpa
+cclib.library/strcasecmp
+cclib.library/stricmp
+cclib.library/strncasecmp
+cclib.library/strnicmp
 cclib.library/strncmp
 cclib.library/strncpy
+cclib.library/stpncpy
 cclib.library/strpbrk
 cclib.library/strrchr
 cclib.library/strspn
 cclib.library/strstr
 cclib.library/strtok
+cclib.library/strtok_r
 cclib.library/strrv
 cclib.library/strnrv
 cclib.library/bcpl_strcpy
 cclib.library/vquicksort
 cclib.library/toupper
+cclib.library/mblen
+cclib.library/mbtowc
+cclib.library/wctomb
+cclib.library/mbstowcs
+cclib.library/wcstombs
+cclib.library/iswalnum
+cclib.library/iswalpha
+cclib.library/iswcntrl
+cclib.library/iswdigit
+cclib.library/iswgraph
+cclib.library/iswlower
+cclib.library/iswprint
+cclib.library/iswpunct
+cclib.library/iswspace
+cclib.library/iswupper
+cclib.library/iswxdigit
+cclib.library/iswblank
+cclib.library/iswascii
+cclib.library/towlower
+cclib.library/towupper
 cclib.library/quicksort
 cclib.library/qsort
+cclib.library/bsearch
 cclib.library/cli_parse
 cclib.library/wb_parse
 cclib.library/vprintf
@@ -135,14 +203,39 @@ cclib.library/ctime
 cclib.library/localtime
 cclib.library/mktime
 cclib.library/difftime
+cclib.library/sleep
+cclib.library/usleep
+cclib.library/nanosleep
 cclib.library/strftime
+cclib.library/strptime
 cclib.library/scdir
 cclib.library/scdir_clean
+cclib.library/opendir
+cclib.library/readdir
+cclib.library/closedir
 cclib.library/tolower
+cclib.library/isalnum
+cclib.library/isalpha
+cclib.library/iscntrl
+cclib.library/isdigit
+cclib.library/isgraph
+cclib.library/islower
+cclib.library/isprint
+cclib.library/ispunct
+cclib.library/isspace
+cclib.library/isupper
+cclib.library/isxdigit
+cclib.library/isblank
+cclib.library/isascii
+cclib.library/setlocale
+cclib.library/localeconv
+cclib.library/strcoll
+cclib.library/strxfrm
 cclib.library/setenv
 cclib.library/getenv
 cclib.library/unsetenv
 cclib.library/stat_
+cclib.library/fstat
 cclib.library/wb_exec
 cclib.library/wbexec
 cclib.library/wbAexec
@@ -169,37 +262,85 @@ cclib.library/--background--                      cclib.library/--background--
     no dependency on the SAS/C sc.lib runtime.
 
     WARNING
-	Do not overwrite tc_UserData while CClib is active.
+	Leave tc_UserData alone while CClib is active.  If a program does
+	overwrite it, the library still finds the session through its own
+	list, but every call is slower.
 	printf/fprintf/sprintf are C varargs at the client face (#pragma
 	tagcall): the last address register holds &first stack arg. The LVO
 	body still reads that pointer as an APTR arg array (RawDoFmt layout).
 	vprintf/vfprintf/vsprintf take an explicit APTR array at separate
-	biases. scanf/fscanf/sscanf remain APTR (destination pointer arrays).
+	biases. scanf/fscanf/sscanf work the same way: C varargs for the
+	client, an array of destination pointers for the LVO body, and
+	vscanf/vfscanf/vsscanf for callers that have the array.
 	Opaque types (FILE *, task_UserData *, struct tm *, ...) are APTR at
 	the LVO boundary; client headers restore typed C declarations.
 	%e/%f/%g consume a DOUBLE as two consecutive LONGs in the arg array.
 
     REENTRANCY 
-	Mutable C "globals" live in per-task task_UserData (session heap
-	pool + RAM tracking list, FILE/fd/DIR lists, strtok scanpoint,
-	asctime/gmtime/localtime buffers, children, locale, errno/
-	blocksize/mathbase pointers).  Tasks never share a heap.  malloc
+	Mutable C "globals" live in task_UserData.  Heap, descriptors,
+	FILEs and DIRs belong to the program: threads made by ccpthread.lib
+	share those of the task that created them, and a semaphore guards
+	each stream and the tables.  Private to each task are errno, the
+	abort hook, the current directory, children, locale, the strtok
+	scanpoint and the asctime/gmtime/localtime/getenv buffers.
+	Different programs share nothing.  malloc
 	is CreatePool/AllocPooled; historic heap_alloc/be_free still use
 	the lastfree donation slot.  The "C" ctype table in the library
 	is shared and read-only; non-"C" LC_CTYPE uses locale.library
 	Is*.  Classic static-buffer APIs are per-task safe, not call-safe
 	within one task.  tmpnam(NULL) uses ud->tempname after the first
 	call; before that it writes a library-static fallback (not
-	per-task) - pass a caller buffer.  FILEs are linked lists - use
-	fileno(), not hard-coded 0/1/2.
+	per-task) - pass a caller buffer.
+
+    POINTERS
+	A NULL string or buffer sets errno to EINVAL and the function
+	returns its error value.  A pointer to memory that does not exist, a
+	string that runs into such memory, and a block the heap does not
+	know are programming errors: EINVAL and a panic (code 20).  ROM and
+	graphics card memory are accepted, and strings may have any length.
+
+    DESCRIPTORS
+	A descriptor is a small number: 0, 1 and 2 are standard input,
+	output and error, open() starts at 3.  The number also carries a
+	count of how often its place in the table was used, so a closed
+	descriptor stays invalid when the place is used again; do not use
+	descriptors as array indexes.  -1, and 0..2 when not open, give
+	EBADF.  Any other invalid descriptor, FILE * or DIR * is a
+	programming error: errno is set and the program panics (code 20).
+	Closed FILE and DIR blocks are kept aside for a while (the last 64)
+	so that their addresses are not reused at once.
+
+    CURRENT DIRECTORY
+	chdir() changes the directory of the calling task only.  The
+	original directory is put back when the session ends, so a CLI
+	program does not move its Shell.
+
+    ERRNO
+	Failures of dos.library are translated from IoErr() to errno.h
+	codes (ENOENT, EEXIST, ENOTDIR, ENOTEMPTY, EBUSY, EACCES, EROFS,
+	ENOSPC, EXDEV, ENODEV, ...).  Where a page below names only ENOENT,
+	expect the code that fits the cause.
+
+	errno is a macro in <errno.h> for (*__errno()).  __errno() belongs to
+	the CRT and finds the error number of the calling task, so threads
+	of ccpthread.lib do not disturb each other.  A program with its own
+	startup code instead of the CRT has to supply that function.  The
+	name cannot be used for a structure member any more: the one in
+	task_UserData is now errno_p, at the same offset.
+
+    BREAKS
+	Only Ctrl-C ends a program.  It is checked by functions that do
+	I/O or wait, not by string, memory or conversion functions; long
+	calculations should call an I/O function or test the signal
+	themselves.  Ctrl-D, Ctrl-E and Ctrl-F are left to the application.
+	See SetAbortFunc.
 
     FLOATING POINT 
 	Library FP uses mathieeedoubbas.library (64-bit IEEE) through the
 	session mathbase.  CRT opens it when _math != 0 and passes the
-	base to SetupSTDIO.  atof, strtod, difftime, and printf/scanf
-	%e/%f/%g call IEEEDP* through that base - never SAS/C softfloat.
-	Without a mathbase, atof/strtod use a bit-twiddling fallback and
-	format %e/%f/%g emit 0.  Apps that use float must compile/link
+	base to SetupSTDIO.  difftime and printf %e/%f/%g call IEEEDP*
+	through that base - never SAS/C softfloat - and give 0 without
+	it.  atof, strtod and scanf need no mathbase.  Apps that use float must compile/link
 	IEEE (historic -fi + lcmieee.lib; SAS/C scmieee / mathieee*).
 	Set _math = 0 to skip opening IEEE when the app needs no float.
 
@@ -231,6 +372,7 @@ cclib.library/--notes-sasc--                      cclib.library/--notes-sasc--
 	                                     no argv[0] prepend, no WB reply)
 	    Source/crt/cc_crt.o    ~=  lcmain.o  (_main(aptr), SetupSTDIO,
 	                                     __fpinit, __XCEXIT/Exit,
+	                                     __errno() for <errno.h>,
 	                                     Aztec _savsp/_stkbase/_oldtrap)
 	    stubs/math.o, stubs/blocksize.o
 	    your app .o
@@ -250,7 +392,7 @@ cclib.library/--notes-sasc--                      cclib.library/--notes-sasc--
 	Floating point
 	    CRT: OpenLibrary("mathieeedoubbas.library") when _math != 0;
 	    pass base to SetupSTDIO.  Library: Source/cc_ieee.c IEEEDP*
-	    wrappers using ud->mathbase (atof, %e/%f/%g).  No sc.lib
+	    wrappers using ud->mathbase (printf %e/%f/%g).  No sc.lib
 	    softfloat in the .library.  SLINK Warning 625 when omitting
 	    scm*.lib on the library link is advisory.
 
@@ -272,9 +414,9 @@ cclib.library/SetSTDIO                                  cclib.library/SetSTDIO
 	LONG SetSTDIO(void);
 
    FUNCTION
-	Allocates a task_UserData structure from the public memory pool and attaches it to the current task's tc_UserData field. The block holds per-task FILE, FileDesc and DIR lists, a CreatePool session heap (plus historic lastfree/heap_alloc anchors), argv parsing results, and pointers into the application's errno, blocksize, and stdio globals once SetupSTDIO runs.
+	Allocates a task_UserData structure and attaches it to the current task's tc_UserData field. For a program it comes with a heap (CreatePool), a descriptor table and empty FILE, DIR and child lists. When tc_UserData holds the session of another task, as ccpthread.lib arranges for a new thread, the caller joins that program instead and uses its heap and files.
 
-	The previous tc_UserData pointer is saved in old_ud so ClearSTDIO can restore it. Lists for RAM allocations, open file descriptors, stream FILE nodes, and child processes are initialized empty. Call SetSTDIO (or let SetupSTDIO call it) before any other CClib routine that touches task state.
+	The previous tc_UserData pointer is saved in old_ud so ClearSTDIO can restore it. Call SetSTDIO (or let SetupSTDIO call it) before any other CClib routine that touches task state.
 
 	Do not overwrite tc_UserData while CClib is active. Only one task_UserData block should be attached per task at a time.
 
@@ -282,7 +424,7 @@ cclib.library/SetSTDIO                                  cclib.library/SetSTDIO
 	None.
 
    RESULT
-	LONG status. Zero is returned if the allocation and attach succeeded. One is returned on failure (no current task or AllocMem failed). No errno is set.
+	LONG status. One is returned if the session was attached, zero on failure (no current task or out of memory). No errno is set.
 
    NOTES
 	task_UserData lives at Task->tc_UserData. GetSTDIO returns the same pointer. SetupSTDIO may call SetSTDIO implicitly when tc_UserData is still NULL.
@@ -328,8 +470,13 @@ cclib.library/ClearSTDIO                              cclib.library/ClearSTDIO
    FUNCTION
 	Ends the CClib process session started by SetupSTDIO (or SetSTDIO).
 	Tear-down order: scdir_clean, kill_children, free getenv scratch,
-	DeleteMsgPort(exeport) if present, closeall, freeall, restore
-	tc_UserData from old_ud, FreeMem the task_UserData block.
+	DeleteMsgPort(exeport) if present, restore the current directory,
+	closeall, freeall, restore tc_UserData from old_ud, FreeMem the
+	task_UserData block.
+
+	In a program with threads each task calls it.  Files and heap are
+	released by the last one; if that is not the main task, the streams
+	are flushed when the main task ends.
 
 	CRT exit/abort paths call ClearSTDIO after atexit handlers. Use
 	exit/_exit (not AmigaDOS Exit alone) so the CRT can reach this.
@@ -359,9 +506,10 @@ cclib.library/closeall                                  cclib.library/closeall
 	void closeall(void);
 
    FUNCTION
-	Walks StreamFiles then OpenFiles in task_UserData. For each FILE:
+	Closes everything the program has open, also what other threads of it
+	opened. Walks StreamFiles, then the descriptors. For each FILE:
 	fflush if dirty, DeleteFile tmpfile paths (CC_TEMP), free library
-	buffers (CC_ALLBUF). For each FileDesc: Close BPTR unless CC_O_STDIO.
+	buffers (CC_ALLBUF). Each descriptor: Close BPTR unless CC_O_STDIO.
 	Clears application stdin/stdout/stderr pointers and frees list nodes.
 
    INPUTS
@@ -389,14 +537,14 @@ cclib.library/SetAbortFunc                          cclib.library/SetAbortFunc
 	Registers: a0=abortfunc
 
    FUNCTION
-	Registers abort_func in task_UserData. When AmigaDOS delivers a break signal (console Ctrl-C or the Break command), the library checks this pointer and, if non-NULL, calls func(signalmask) with the 32-bit signal set that caused the break.
+	Registers abort_func in task_UserData. When Ctrl-C arrives (console or Break command), the next CClib function that does I/O or waits clears the signal and calls abortfunc(20). A panic calls the same function.
 
-	The default handler installed by SetupSTDIO is the application's exit routine (typically _exit). Replace it when you need to unwind custom state before terminating.
+	The default handler is the exitfunc passed to SetupSTDIO (the CRT passes cc_crt_abort, which runs the atexit handlers and ends the program). Each thread has its own handler. Replace it when you need to unwind custom state before terminating.
 
 	If you intend to leave the program from the handler, call exit or _exit, not AmigaDOS Exit(), or CClib allocations and open files will not be released.
 
    INPUTS
-	abortfunc - APTR to a function void func(LONG signalmask), or NULL to clear the hook (same effect as ClearAbortFunc).
+	abortfunc - APTR to a function void func(LONG code) with stack arguments, or NULL to clear the hook (same effect as ClearAbortFunc).
 
    RESULT
 	None.
@@ -417,7 +565,7 @@ cclib.library/ClearAbortFunc                      cclib.library/ClearAbortFunc
 	void ClearAbortFunc(void);
 
    FUNCTION
-	Sets abort_func in task_UserData to NULL so break signals are no longer forwarded to application code. The library does not install a replacement; the next SetupSTDIO call will set abort_func again from its exitfunc argument.
+	Sets abort_func in task_UserData to NULL so Ctrl-C no longer calls application code; the signal stays pending. The library does not install a replacement; the next SetupSTDIO call will set abort_func again from its exitfunc argument.
 
 	Use this when a subsystem that registered a temporary handler has finished and you want breaks ignored until reconfigured.
 
@@ -428,12 +576,125 @@ cclib.library/ClearAbortFunc                      cclib.library/ClearAbortFunc
 	None.
 
    NOTES
-	Break handling still depends on process signal masks set elsewhere; clearing the func only removes the C callback.
+	Ctrl-D, Ctrl-E and Ctrl-F never call the handler.
 
    SEE ALSO
 	SetAbortFunc, SetupSTDIO
 
    (LVO bias -60)
+
+cclib.library/CheckBreak                              cclib.library/CheckBreak
+   NAME
+	CheckBreak -- test for Ctrl-C
+
+   SYNOPSIS
+	ULONG CheckBreak(void);
+
+   FUNCTION
+	Tests whether Ctrl-C has arrived. If so and an abort handler is set,
+	clears the signal and calls the handler with code 20, which normally
+	ends the program. Without a handler the signal stays pending. The
+	library makes the same test in every function that does I/O or waits.
+
+	The function is private to CClib and its companions, such as
+	ccpthread.lib: declared in <private/cc_break.h>.
+
+   INPUTS
+	None.
+
+   RESULT
+	SIGBREAKF_CTRL_C if Ctrl-C had arrived and the handler returned or is
+	not set, else 0.
+
+   NOTES
+	For a long calculation that calls no I/O function.
+
+   SEE ALSO
+	SignalBreak, SetAbortFunc
+
+   (LVO bias -1428)
+
+cclib.library/SignalBreak                            cclib.library/SignalBreak
+   NAME
+	SignalBreak -- send break signals to the calling task
+
+   SYNOPSIS
+	void SignalBreak(ULONG mask);
+
+	Registers: d0=mask
+
+   FUNCTION
+	Sets the given break signals of the calling task, as if the user had
+	pressed the keys. Bits other than Ctrl-C to Ctrl-F are ignored. The
+	function returns at once; the next CheckBreak() or I/O call acts on a
+	Ctrl-C.
+
+	Private, like CheckBreak: declared in <private/cc_break.h>.
+
+   INPUTS
+	mask - SIGBREAKF_CTRL_C, _D, _E, _F or a combination
+
+   RESULT
+	None.
+
+   SEE ALSO
+	CheckBreak, SetAbortFunc
+
+   (LVO bias -1434)
+
+cclib.library/SetPanicMode                          cclib.library/SetPanicMode
+   NAME
+	SetPanicMode -- choose what a panic does
+
+   SYNOPSIS
+	LONG SetPanicMode(LONG mode);
+
+	Registers: d0=mode
+
+   FUNCTION
+	A panic reports a programming error, such as a closed FILE * or a
+	pointer free() does not know. It prints a message and then:
+
+	0 (default) - calls the abort handler of SetAbortFunc; without one,
+	    ends the session with ClearSTDIO and the program with Exit(20).
+	1 - calls the abort handler if there is one and never ends the
+	    program itself. The function that panicked then returns its
+	    error value, with errno set. For test programs.
+
+	The mode belongs to the calling task. The function is private to CClib
+	and its test programs: declared in <private/cc_panic.h>.
+
+   INPUTS
+	mode - 0 or 1; other values mean 0
+
+   RESULT
+	The previous mode.
+
+   SEE ALSO
+	GetPanicMode, SetAbortFunc
+
+   (LVO bias -1440)
+
+cclib.library/GetPanicMode                          cclib.library/GetPanicMode
+   NAME
+	GetPanicMode -- read the panic mode
+
+   SYNOPSIS
+	LONG GetPanicMode(void);
+
+   FUNCTION
+	Returns the mode of the calling task. See SetPanicMode.
+
+   INPUTS
+	None.
+
+   RESULT
+	0 or 1.
+
+   SEE ALSO
+	SetPanicMode
+
+   (LVO bias -1446)
 
 cclib.library/SetupSTDIO                              cclib.library/SetupSTDIO
    NAME
@@ -456,8 +717,9 @@ cclib.library/SetupSTDIO                              cclib.library/SetupSTDIO
 	When standard I/O is available, Input(), Output(), and ErrorOutput()
 	(dos.library V37+; falls back to Output() when unset) are each wrapped
 	in a distinct FILE*.  When ErrorOutput() returns the same BPTR as
-	Output() — the usual Shell case — the two FILE* share one FileDesc
-	(refcount) so fclose(stderr) cannot destroy stdout.  CLI streams are
+	Output() - the usual Shell case - the two FILE* share one descriptor
+	(refcount) so fclose(stderr) cannot destroy stdout.  Their
+	descriptors are always 0, 1 and 2.  CLI streams are
 	tagged CC_O_STDIO so close() will not Close() the underlying DOS
 	handles.  See dos.library/ErrorOutput.
 
@@ -478,7 +740,7 @@ cclib.library/SetupSTDIO                              cclib.library/SetupSTDIO
 	LONG status. One is returned when initialization succeeded (including the case where WB has no WINDOW tooltype and stdio is deliberately absent). Zero is returned if SetSTDIO could not allocate task_UserData.
 
    NOTES
-	Workbench tools without a WINDOW tooltype get argc/argv but no stdin/stdout/stderr FILEs; writing to NULL streams can crash. printf/fprintf/sprintf use C varargs via tagcall (A1/A2 = &first stack arg); v* and scanf family take an explicit APTR array. %e/%f/%g consume a DOUBLE as two consecutive LONGs in that array when mathbase is non-NULL.
+	Workbench tools without a WINDOW tooltype get argc/argv but no stdin/stdout/stderr FILEs; writing to NULL streams can crash. The printf and scanf families use C varargs via tagcall (A1/A2 = &first stack arg); the v* functions take an explicit APTR array. %e/%f/%g consume a DOUBLE as two consecutive LONGs in that array when mathbase is non-NULL.
 
    SEE ALSO
 	SetSTDIO, GetSTDIO, ClearSTDIO, cli_parse, wb_parse, atof
@@ -495,12 +757,12 @@ cclib.library/strerror                                  cclib.library/strerror
 	Registers: d0=err
 
    FUNCTION
-	Returns a pointer to a static English description for the small errno set used by CClib (CC_E* in cc_internal.h). Index 0 is "No Error"; codes 1 through 10 cover the common file, memory, and math failures the library sets through cc_set_errno().
+	Returns a pointer to a static English description of an errno.h code. Index 0 is "No Error"; codes 1 through 30 are defined.
 
 	Unknown codes receive the string "Unknown Error". The returned pointer is to library static storage and must not be freed or overwritten.
 
    INPUTS
-	err - errno value (typically from cc_get_errno or *errno_p)
+	err - errno value (typically errno)
 
    RESULT
 	STRPTR message string. Always non-NULL.
@@ -523,11 +785,12 @@ cclib.library/open                                          cclib.library/open
 	Registers: a0=name, d0=mode, d1=perms
 
    FUNCTION
-	Opens the named file through dos.library and allocates a FileDesc node on the task's OpenFiles list. The value returned is a LONG cast of the FileDesc * pointer, not a small integer index like Unix.
+	Opens the named file through dos.library and returns a
+	descriptor, 3 or higher. See DESCRIPTORS in --background--.
 
-	mode combines O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_EXCL, and O_APPEND from fcntl.h. O_CREAT opens for read/write when the object is missing; O_TRUNC selects MODE_NEWFILE. O_EXCL with O_CREAT fails if the object already exists. O_APPEND seeks to end after open, and write() seeks to end again before every Write() so later writes still append.
+	mode combines O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_EXCL, and O_APPEND from fcntl.h. Without O_CREAT a missing file is an error (ENOENT) in every mode. O_TRUNC empties the file. O_EXCL with O_CREAT fails if the object already exists. O_APPEND seeks to end after open, and write() seeks to end again before every Write() so later writes still append.
 
-	Use fileno() on a FILE * when you need the same FileDesc token for read() or write().
+	Use fileno() on a FILE * to get its descriptor for read() or write().
 
    INPUTS
 	name - path string
@@ -535,10 +798,10 @@ cclib.library/open                                          cclib.library/open
 	perms - protection mask (reserved; not applied on Amiga)
 
    RESULT
-	FileDesc * as LONG on success. -1 on failure with errno set (ENOENT, EEXIST, ENOMEM, EINVAL).
+	Descriptor on success. -1 on failure with errno set (ENOENT, EEXIST, EMFILE, ENOMEM, EINVAL, or the translated IoErr()).
 
    NOTES
-	Never assume fd 0, 1, or 2; stdio FILEs link to arbitrary FileDesc nodes. Compare only to -1 and NULL, not to small ints.
+	Up to 256 descriptors, including 0, 1 and 2, can be open. Compare with -1 to detect failure.
 
    SEE ALSO
 	close, read, write, lseek, fopen, fdopen, creat
@@ -555,18 +818,18 @@ cclib.library/close                                        cclib.library/close
 	Registers: d0=fd
 
    FUNCTION
-	Locates the FileDesc for the given token, closes the underlying DOS BPTR unless the descriptor is marked CC_O_STDIO (CLI Input/Output), removes the node from OpenFiles, and frees the list node memory.
+	Frees the descriptor. When no other descriptor refers to the same handle, the DOS BPTR is closed, unless it is marked CC_O_STDIO (CLI Input/Output).
 
-	Any FILE stream still referencing this FileDesc via _unit should be fclose()'d first so buffers are flushed.
+	A FILE stream that uses the descriptor should be closed with fclose() instead, so that its buffer is flushed.
 
    INPUTS
-	fd - FileDesc * token returned by open() or fileno()
+	fd - descriptor returned by open() or fileno()
 
    RESULT
-	0 on success. -1 with errno EBADF if fd is 0, -1, or unknown.
+	0 on success. -1 with errno EBADF if fd is not open.
 
    NOTES
-	Closing a stdio-backed CLI handle does not Close() DOS Input/Output; only the FileDesc wrapper is released.
+	Closing a stdio-backed CLI handle does not Close() DOS Input/Output; only the descriptor is released.
 
    SEE ALSO
 	open, fclose, closeall
@@ -583,7 +846,7 @@ cclib.library/unlink                                      cclib.library/unlink
 	Registers: a0=name
 
    FUNCTION
-	Deletes the named file using dos.library DeleteFile(). Directories and assign names follow normal AmigaDOS rules; there is no separate remove() LVO.
+	Deletes the named file using dos.library DeleteFile(). Directories and assign names follow normal AmigaDOS rules; remove() is another name for this LVO.
 
    INPUTS
 	name - path of the file to delete
@@ -592,10 +855,34 @@ cclib.library/unlink                                      cclib.library/unlink
 	0 on success. -1 with errno ENOENT (or EINVAL if name is NULL).
 
    NOTES
-	Failed deletes do not remove open FileDesc nodes; close those separately.
+	A file that is open cannot be deleted (EBUSY); close it first.
 
    SEE ALSO
-	open, rename, stat
+	remove, rmdir, open, rename, stat
+
+   (LVO bias -90)
+
+cclib.library/remove                                      cclib.library/remove
+   NAME
+	remove -- delete a file by name (ANSI C)
+
+   SYNOPSIS
+	LONG remove(STRPTR name);
+
+	Registers: a0=name
+
+   FUNCTION
+	The standard name for unlink(). Both use the same LVO and behave
+	exactly alike; see unlink for the details.
+
+   INPUTS
+	name - see unlink
+
+   RESULT
+	As unlink().
+
+   SEE ALSO
+	unlink, rmdir, rename
 
    (LVO bias -90)
 
@@ -611,7 +898,7 @@ cclib.library/stat                                          cclib.library/stat
    FUNCTION
 	Locks the named object and fills a cc_stat structure at buf with size, protection, and date information from a FileInfoBlock. The layout matches the SDK stat.h used by CClib clients.
 
-	Use stat_() when extended fields are required; stat() fills the portable subset.
+	Use stat_() when extended fields are required; stat() leaves st_mode, st_nlink, st_atime and st_ctime zero.
 
    INPUTS
 	name - path to examine
@@ -624,7 +911,7 @@ cclib.library/stat                                          cclib.library/stat
 	Times are converted from Amiga DateStamp to seconds since 1978-01-01.
 
    SEE ALSO
-	access, open, stat_
+	access, open, stat_, fstat
 
    (LVO bias -96)
 
@@ -648,7 +935,7 @@ cclib.library/rename                                      cclib.library/rename
 	0 on success. -1 with errno ENOENT or EINVAL.
 
    NOTES
-	Open FileDesc tokens remain valid across rename of the underlying file.
+	Open descriptors remain valid across rename of the underlying file.
 
    SEE ALSO
 	unlink, open, stat
@@ -665,12 +952,12 @@ cclib.library/read                                          cclib.library/read
 	Registers: d0=fd, a0=buf, d1=len
 
    FUNCTION
-	Reads up to len bytes from the DOS handle inside the FileDesc into buf using dos.library Read(). Works on binary or text files; no newline translation is performed at this layer.
+	Reads up to len bytes from the DOS handle of the descriptor into buf using dos.library Read(). Works on binary or text files; no newline translation is performed at this layer.
 
 	Buffered stdio input ultimately calls read() from agetc() when the stream buffer is empty.
 
    INPUTS
-	fd - FileDesc * token
+	fd - descriptor
 	buf - destination buffer
 	len - maximum byte count
 
@@ -678,7 +965,7 @@ cclib.library/read                                          cclib.library/read
 	Number of bytes read (0 at EOF), or -1 with errno EBADF.
 
    NOTES
-	fd must be a FileDesc pointer from open(), not a raw BPTR.
+	fd must be a descriptor from open(), not a BPTR.
 
    SEE ALSO
 	write, open, close, agetc, fread
@@ -695,12 +982,12 @@ cclib.library/write                                        cclib.library/write
 	Registers: d0=fd, a0=buf, d1=len
 
    FUNCTION
-	Writes len bytes from buf to the DOS handle in the FileDesc using dos.library Write(). This is the low-level path used by fflush() when pushing stream buffers to disk. When the FileDesc was opened with O_APPEND, write() Seek()s to OFFSET_END before Write() so the data always lands at the current EOF.
+	Writes len bytes from buf to the DOS handle of the descriptor using dos.library Write(). This is the low-level path used by fflush() when pushing stream buffers to disk. When it was opened with O_APPEND, write() Seek()s to OFFSET_END before Write() so the data always lands at the current EOF.
 
 	Partial writes are reported by the returned count; check against len when reliability matters.
 
    INPUTS
-	fd - FileDesc * token
+	fd - descriptor
 	buf - source data
 	len - byte count
 
@@ -725,14 +1012,14 @@ cclib.library/creat                                        cclib.library/creat
 	Registers: a0=name, d0=perms
 
    FUNCTION
-	Convenience wrapper equivalent to open(name, O_WRONLY|O_CREAT|O_TRUNC, perms). Creates a new file or truncates an existing one to zero length, then returns a FileDesc * token for write-only access.
+	Convenience wrapper equivalent to open(name, O_WRONLY|O_CREAT|O_TRUNC, perms). Creates a new file or truncates an existing one to zero length, then returns a descriptor for write-only access.
 
    INPUTS
 	name - path to create
 	perms - protection mask (reserved)
 
    RESULT
-	FileDesc * as LONG, or -1 with errno set like open().
+	Descriptor, or -1 with errno set like open().
 
    NOTES
 	For read/write creation use open() with O_CREAT and O_RDWR.
@@ -752,12 +1039,12 @@ cclib.library/lseek                                        cclib.library/lseek
 	Registers: d0=fd, d1=offset, d2=whence
 
    FUNCTION
-	Repositions the DOS file pointer for the given FileDesc. whence is SEEK_SET, SEEK_CUR, or SEEK_END (stdio.h). The new absolute position is returned on success.
+	Repositions the DOS file pointer for the given descriptor. whence is SEEK_SET, SEEK_CUR, or SEEK_END (stdio.h). The new absolute position is returned on success.
 
 	Stream-level fseek() calls fflush() first, then empties the FILE buffer before invoking lseek() on the underlying fd.
 
    INPUTS
-	fd - FileDesc * token
+	fd - descriptor
 	offset - byte offset (signed)
 	whence - SEEK_SET, SEEK_CUR, or SEEK_END
 
@@ -782,15 +1069,15 @@ cclib.library/isatty                                      cclib.library/isatty
 	Registers: d0=fd
 
    FUNCTION
-	Calls dos.library IsInteractive() on the BPTR inside the FileDesc. Used by stdio to decide whether to line-buffer output on newline (aputc flushes when isatty is true).
+	Calls dos.library IsInteractive() on the BPTR of the descriptor. Used by stdio to decide whether to line-buffer output on newline (aputc flushes when isatty is true).
 
 	Returns false for regular files and true for CON: and other interactive handles.
 
    INPUTS
-	fd - FileDesc * token
+	fd - descriptor
 
    RESULT
-	Non-zero if interactive. Zero if not, with errno ENOTTY when the handle is a plain file (errno EBADF for bad fd).
+	Non-zero if interactive. Zero if not; errno is left alone for a plain file and EBADF for a bad fd.
 
    NOTES
 	fileno(stream) supplies fd for stdio streams.
@@ -822,12 +1109,215 @@ cclib.library/access                                      cclib.library/access
 	0 if access allowed. -1 with errno ENOENT, EACCES, ENOMEM, or EINVAL.
 
    NOTES
-	Does not open a FileDesc; use open() when you need a handle.
+	Does not open the file; use open() when you need a handle.
 
    SEE ALSO
 	stat, open
 
    (LVO bias -138)
+
+cclib.library/getcwd                                      cclib.library/getcwd
+   NAME
+	getcwd -- name of the current directory
+
+   SYNOPSIS
+	STRPTR getcwd(STRPTR buf, ULONG size);
+
+	Registers: a0=buf, d0=size
+
+   FUNCTION
+	Writes the full path of the calling task's current directory to buf.
+	If buf is NULL, a buffer of size bytes (a default size if 0) is
+	allocated; release it with free().
+
+   INPUTS
+	buf - buffer, or NULL
+	size - its size in bytes
+
+   RESULT
+	The path, or NULL with errno ERANGE (buffer too small), EINVAL (size
+	0 with a buffer), ENOMEM or the translated IoErr().
+
+   SEE ALSO
+	chdir, realpath
+
+   (LVO bias -1116)
+
+cclib.library/chdir                                        cclib.library/chdir
+   NAME
+	chdir -- change the current directory
+
+   SYNOPSIS
+	LONG chdir(STRPTR path);
+
+	Registers: a0=path
+
+   FUNCTION
+	Makes path the current directory of the calling task. Other threads
+	keep theirs.
+
+	The directory the program was started in is put back by ClearSTDIO.
+	A CLI program therefore cannot change the directory of its Shell.
+
+   INPUTS
+	path - name of a directory
+
+   RESULT
+	0 on success. -1 with errno ENOENT, ENOTDIR (path is a file), ENOMEM,
+	EINVAL (path is NULL) or another translated IoErr().
+
+   NOTES
+	The lock of the starting directory belongs to the Shell or to
+	Workbench and is never unlocked. If the program calls dos.library
+	CurrentDir() itself, it remains responsible for its own lock.
+
+   SEE ALSO
+	getcwd, ClearSTDIO
+
+   (LVO bias -1122)
+
+cclib.library/realpath                                  cclib.library/realpath
+   NAME
+	realpath -- full path of a file or directory
+
+   SYNOPSIS
+	STRPTR realpath(STRPTR path, STRPTR resolved);
+
+	Registers: a0=path, a1=resolved
+
+   FUNCTION
+	Finds path with Lock() and writes its full name, starting with the
+	volume, to resolved. Assigns and relative parts are replaced. If
+	resolved is NULL, a buffer is allocated; release it with free().
+
+   INPUTS
+	path - existing file or directory
+	resolved - buffer of at least PATH_MAX (1024) bytes, or NULL
+
+   RESULT
+	The full path, or NULL with errno ENOENT, EINVAL (path is NULL),
+	ENOMEM or another translated IoErr().
+
+   NOTES
+	The object must exist.
+
+   SEE ALSO
+	getcwd, chdir
+
+   (LVO bias -1128)
+
+cclib.library/mkdir                                        cclib.library/mkdir
+   NAME
+	mkdir -- create a directory
+
+   SYNOPSIS
+	LONG mkdir(STRPTR path, LONG mode);
+
+	Registers: a0=path, d0=mode
+
+   FUNCTION
+	Creates a directory with dos.library CreateDir(). Missing parent
+	directories are not created.
+
+   INPUTS
+	path - name of the new directory
+	mode - ignored; AmigaDOS sets its default protection bits
+
+   RESULT
+	0 on success. -1 with errno EEXIST, ENOENT (parent missing), EINVAL
+	(path is NULL) or another translated IoErr().
+
+   SEE ALSO
+	rmdir, chmod, opendir
+
+   (LVO bias -1134)
+
+cclib.library/rmdir                                        cclib.library/rmdir
+   NAME
+	rmdir -- delete an empty directory
+
+   SYNOPSIS
+	LONG rmdir(STRPTR path);
+
+	Registers: a0=path
+
+   FUNCTION
+	Deletes the directory with dos.library DeleteFile(), after checking
+	that it is one.
+
+   INPUTS
+	path - name of the directory
+
+   RESULT
+	0 on success. -1 with errno ENOTDIR (path is a file), ENOTEMPTY,
+	ENOENT, EBUSY (in use), EINVAL (path is NULL) or another translated
+	IoErr().
+
+   SEE ALSO
+	mkdir, remove
+
+   (LVO bias -1140)
+
+cclib.library/chmod                                        cclib.library/chmod
+   NAME
+	chmod -- change the protection bits of a file
+
+   SYNOPSIS
+	LONG chmod(STRPTR path, LONG mode);
+
+	Registers: a0=path, d0=mode
+
+   FUNCTION
+	Sets the AmigaDOS protection bits from the owner part of a Unix mode:
+	0400 allows reading, 0200 writing and 0100 executing. The group and
+	other parts are ignored.
+
+   INPUTS
+	path - file or directory
+	mode - Unix mode, for example 0644
+
+   RESULT
+	0 on success. -1 with errno ENOENT, EINVAL (path is NULL) or another
+	translated IoErr().
+
+   NOTES
+	All other bits are cleared: the script, pure and archive bits are
+	lost, and deleting is allowed. Use dos.library SetProtection() to
+	keep them.
+
+   SEE ALSO
+	stat_, utime
+
+   (LVO bias -1146)
+
+cclib.library/utime                                        cclib.library/utime
+   NAME
+	utime -- set the modification date of a file
+
+   SYNOPSIS
+	LONG utime(STRPTR path, APTR times);
+
+	Registers: a0=path, a1=times
+
+   FUNCTION
+	Sets the date of a file with dos.library SetFileDate(). AmigaDOS
+	keeps one date per file, so the access time is ignored.
+
+   INPUTS
+	path - file or directory
+	times - struct utimbuf * with modtime in seconds as from time(), or NULL for the current time
+
+   RESULT
+	0 on success. -1 with errno ENOENT, EINVAL (path is NULL) or another
+	translated IoErr().
+
+   NOTES
+	A modtime before 1978 is stored as the first second of 1978.
+
+   SEE ALSO
+	stat, time, chmod
+
+   (LVO bias -1152)
 
 cclib.library/fopen                                        cclib.library/fopen
    NAME
@@ -841,7 +1331,7 @@ cclib.library/fopen                                        cclib.library/fopen
    FUNCTION
 	Parses mode and calls open() with the equivalent O_* flags, then attaches a FILE node on StreamFiles via fdopen(). Supported modes are r, w, a, r+, w+, and a+; an optional b suffix (binary) is accepted and ignored on Amiga.
 
-	read opens existing; write creates/truncates; append creates or seeks to end. Plus modes add O_RDWR.
+	r and r+ need an existing file (ENOENT otherwise); w and w+ create or truncate; a and a+ create or seek to end. Plus modes add O_RDWR.
 
    INPUTS
 	name - file path
@@ -851,7 +1341,7 @@ cclib.library/fopen                                        cclib.library/fopen
 	APTR (FILE *) stream, or NULL with errno set.
 
    NOTES
-	Streams are linked on task_UserData->StreamFiles. Use fileno() for the underlying FileDesc *.
+	Streams are linked on task_UserData->StreamFiles. Use fileno() for the descriptor.
 
    SEE ALSO
 	fclose, fdopen, freopen, fread, fwrite
@@ -868,9 +1358,9 @@ cclib.library/freopen                                    cclib.library/freopen
 	Registers: a0=name, a1=mode, a2=stream
 
    FUNCTION
-	Closes the underlying FileDesc for stream (after fflush), frees any library-owned buffer, deletes a temporary backing file when CC_TEMP is set, and opens name with a fresh FileDesc while reusing the same FILE structure.
+	Closes the descriptor of stream (after fflush), frees any library-owned buffer, deletes a temporary backing file when CC_TEMP is set, and opens name while reusing the same FILE structure. stdin, stdout and stderr keep descriptors 0, 1 and 2.
 
-	Useful for redirecting stdin/stdout or recycling a static FILE allocated by the application.
+	Useful for redirecting stdin/stdout. stream must be an open stream of the library; a FILE structure of the application's own is rejected with a panic.
 
    INPUTS
 	name - new path
@@ -898,7 +1388,7 @@ cclib.library/fclose                                      cclib.library/fclose
 	Registers: a0=stream
 
    FUNCTION
-	Calls fflush() to push dirty output, closes the underlying FileDesc when _unit is valid, frees library-allocated buffer memory, deletes temporary backing files for tmpfile() streams, and removes the FILE node from StreamFiles.
+	Calls fflush() to push dirty output, closes its descriptor, frees library-allocated buffer memory, deletes temporary backing files for tmpfile() streams, and removes the FILE node from StreamFiles.
 
 	After fclose the FILE pointer must not be used.
 
@@ -926,19 +1416,19 @@ cclib.library/fdopen                                      cclib.library/fdopen
 	Registers: d0=fd, a0=mode
 
    FUNCTION
-	Allocates a new FILE node on StreamFiles and sets _unit to the given FileDesc * token. The mode string is currently unused but should match how the fd was opened.
+	Allocates a new FILE node on StreamFiles and sets _unit to the given descriptor. The mode string is currently unused but should match how the fd was opened.
 
-	Multiple FILE streams may share one FileDesc when stdio duplicates CLI handles (stdin/stdout overlap).
+	fclose() of the stream closes the descriptor.
 
    INPUTS
-	fd - FileDesc * from open()
+	fd - descriptor from open()
 	mode - fopen-style hint (ignored)
 
    RESULT
 	APTR (FILE *) or NULL with errno EINVAL.
 
    NOTES
-	Do not fdopen the same fd twice unless you understand shared _unit lifetime.
+	Do not fdopen the same fd twice: the first fclose() closes it for both streams.
 
    SEE ALSO
 	fopen, fileno, close
@@ -983,7 +1473,7 @@ cclib.library/setvbuf                                    cclib.library/setvbuf
 	Registers: a0=stream, a1=buf, d0=mode, d1=size
 
    FUNCTION
-	Selects full buffering, line buffering, or no buffering for stream. Calls fflush() before changing state. When buf is non-NULL the caller supplies storage of size bytes. When buf is NULL and mode is not _IONBF, the library AllocMem's size bytes and sets CC_ALLBUF.
+	Selects full buffering, line buffering, or no buffering for stream. Calls fflush() before changing state. When buf is non-NULL the caller supplies storage of size bytes. When buf is NULL and mode is not _IONBF, the library AllocMem's size bytes and sets CC_ALLBUF. At most 32760 bytes are used; a larger size is accepted and limited to that.
 
 	Returns CC_HASBUF if a library-owned buffer already exists and cannot be replaced, or CC_NOBUFMEM if allocation fails.
 
@@ -1000,7 +1490,7 @@ cclib.library/setvbuf                                    cclib.library/setvbuf
 	_IONBF or size 0 uses the one-byte _bytbuf (unbuffered behavior).
 
    SEE ALSO
-	getbuff, fflush, setvbuf
+	getbuff, fflush
 
    (LVO bias -174)
 
@@ -1014,9 +1504,9 @@ cclib.library/mktemp                                      cclib.library/mktemp
 	Registers: a0=template
 
    FUNCTION
-	Replaces trailing X characters in template with digits derived from process identity and the current DateStamp, then tests whether the path already exists via Lock(). Repeats with different seeds up to 10000 times.
+	Replaces the last run of X characters in template with digits derived from process identity and the current DateStamp, then tests whether the path already exists via Lock(). If it does, tries the next number, until every name the digits can make has been tried or 10000 attempts have failed.
 
-	On success template holds a unused pathname. On exhaustion template[0] is set to '\0'.
+	On success template holds an unused pathname. On exhaustion template[0] is set to '\0'.
 
    INPUTS
 	template - mutable string with trailing XXXXXX pattern
@@ -1025,12 +1515,44 @@ cclib.library/mktemp                                      cclib.library/mktemp
 	template pointer (same as input), or NULL if template was NULL.
 
    NOTES
-	Classic insecure temporary name API; tmpnam/tmpfile use T:ccXXXXXX. Not thread-safe across tasks (per-task tempname in tmpnam).
+	The name is only free at the moment of the test: another task may create the file first. mkstemp() creates the file as well and has no such gap. tmpnam/tmpfile use T:ccXXXXXX.
 
    SEE ALSO
-	tmpnam, tmpfile
+	mkstemp, tmpnam, tmpfile
 
    (LVO bias -180)
+
+cclib.library/mkstemp                                    cclib.library/mkstemp
+   NAME
+	mkstemp -- create and open a file with a unique name
+
+   SYNOPSIS
+	LONG mkstemp(STRPTR template);
+
+	Registers: a0=template
+
+   FUNCTION
+	Replaces the last run of X characters in template with digits, as
+	mktemp() does, and creates the file with O_RDWR, O_CREAT and O_EXCL.
+	If the name is taken it tries the next one, until every name the
+	digits can make has been tried or 10000 attempts have failed.
+
+   INPUTS
+	template - mutable string, for example "T:myprogXXXXXX"
+
+   RESULT
+	Descriptor on success; template then holds the name. -1 on failure,
+	with errno EEXIST if all names are taken (template[0] is then '\0'),
+	EINVAL if template is NULL, or the error of open(). Errors other than
+	EEXIST end the search at once.
+
+   NOTES
+	The file is not deleted when it is closed; use remove().
+
+   SEE ALSO
+	mktemp, tmpfile, open
+
+   (LVO bias -1110)
 
 cclib.library/tmpnam                                      cclib.library/tmpnam
    NAME
@@ -1144,6 +1666,31 @@ cclib.library/aputc                                        cclib.library/aputc
 
    (LVO bias -204)
 
+cclib.library/fputc                                        cclib.library/fputc
+   NAME
+	fputc -- put a byte on a FILE stream (ANSI C)
+
+   SYNOPSIS
+	LONG fputc(LONG c, APTR stream);
+
+	Registers: d0=c, a0=stream
+
+   FUNCTION
+	The standard name for aputc(). Both use the same LVO and behave
+	exactly alike; see aputc for the details.
+
+   INPUTS
+	c - see aputc
+	stream - see aputc
+
+   RESULT
+	As aputc().
+
+   SEE ALSO
+	aputc, putc, fputs
+
+   (LVO bias -204)
+
 cclib.library/getc                                          cclib.library/getc
    NAME
 	getc -- read a byte from a stream (macro entry)
@@ -1197,6 +1744,30 @@ cclib.library/agetc                                        cclib.library/agetc
 
    SEE ALSO
 	getc, ungetc, getbuff
+
+   (LVO bias -216)
+
+cclib.library/fgetc                                        cclib.library/fgetc
+   NAME
+	fgetc -- get a byte from a FILE stream (ANSI C)
+
+   SYNOPSIS
+	LONG fgetc(APTR stream);
+
+	Registers: a0=stream
+
+   FUNCTION
+	The standard name for agetc(). Both use the same LVO and behave
+	exactly alike; see agetc for the details.
+
+   INPUTS
+	stream - see agetc
+
+   RESULT
+	As agetc().
+
+   SEE ALSO
+	agetc, getc, fgets, ungetc
 
    (LVO bias -216)
 
@@ -1392,7 +1963,7 @@ cclib.library/perror                                      cclib.library/perror
 	0 on success. -1 if stderr is unavailable.
 
    NOTES
-	Reads errno from the pointer stored at SetupSTDIO. Does not clear errno.
+	Reads the errno of the calling task. Does not clear errno.
 
    SEE ALSO
 	strerror, puterr, fputs
@@ -1409,7 +1980,7 @@ cclib.library/fseek                                        cclib.library/fseek
 	Registers: a0=stream, d0=offset, d1=whence
 
    FUNCTION
-	Flushes pending output with fflush(), discards read-ahead by resetting _bp and _bend to _buff, clears EOF and dirty flags, then calls lseek() on the underlying FileDesc.
+	Flushes pending output with fflush(), discards read-ahead by resetting _bp and _bend to _buff, clears EOF and dirty flags, then calls lseek() on the descriptor.
 
 	Relative and absolute seeks use the same whence constants as lseek(). After fseek, ungetc may plant pushback in an empty buffer.
 
@@ -1439,7 +2010,7 @@ cclib.library/ftell                                        cclib.library/ftell
 	Registers: a0=stream
 
    FUNCTION
-	Returns the logical file position for stream, adjusted for buffered data. Queries lseek(fd, 0, SEEK_CUR) on the underlying FileDesc, then adds pending output bytes (dirty buffer) or subtracts unread input bytes in the buffer.
+	Returns the logical file position for stream, adjusted for buffered data. Queries lseek(fd, 0, SEEK_CUR), then adds pending output bytes (dirty buffer) or subtracts unread input bytes in the buffer.
 
 	Matches the position fseek would use for SEEK_SET offsets.
 
@@ -1467,7 +2038,7 @@ cclib.library/fflush                                      cclib.library/fflush
 	Registers: a0=stream
 
    FUNCTION
-	For output streams with CC_DIRTY set, writes the bytes between _buff and _bp through write() on the FileDesc, then resets the buffer pointers. Returns EOF if the write count differs from the buffer length.
+	For output streams with CC_DIRTY set, writes the bytes between _buff and _bp through write(), then resets the buffer pointers. Returns EOF if the write count differs from the buffer length.
 
 	For a specific input stream, discards unread buffered data by seeking the file pointer backward over the lookahead region. Called internally before fseek and when switching from read to write.
 
@@ -1604,6 +2175,79 @@ cclib.library/fgets                                        cclib.library/fgets
 
    (LVO bias -300)
 
+cclib.library/getline                                    cclib.library/getline
+   NAME
+	getline -- read a line of any length
+
+   SYNOPSIS
+	LONG getline(STRPTR *lineptr, ULONG *n, APTR stream);
+
+	Registers: a0=lineptr, a1=n, a2=stream
+
+   FUNCTION
+	Reads from stream up to and including the next newline and stores the
+	text, with a NUL behind it, in *lineptr. The buffer grows with
+	realloc() as needed; *lineptr and *n are then updated. Start with
+	*lineptr set to NULL and *n to 0, use the same variables for every
+	call, and free(*lineptr) at the end.
+
+   INPUTS
+	lineptr - address of the buffer pointer
+	n - address of the buffer size
+	stream - FILE *
+
+   RESULT
+	Number of bytes read, including the delimiter but not the NUL. -1 at
+	end of file if nothing was read, on a read error, or with errno
+	EINVAL (an argument is NULL) or ENOMEM.
+
+   NOTES
+	A last line without delimiter is returned as it is. A buffer in
+	*lineptr must come from malloc(); any other pointer panics when it
+	has to grow.
+
+   SEE ALSO
+	getdelim, fgets
+
+   (LVO bias -1020)
+
+cclib.library/getdelim                                  cclib.library/getdelim
+   NAME
+	getdelim -- read up to a delimiter
+
+   SYNOPSIS
+	LONG getdelim(STRPTR *lineptr, ULONG *n, LONG delim, APTR stream);
+
+	Registers: a0=lineptr, a1=n, d0=delim, a2=stream
+
+   FUNCTION
+	Reads from stream up to and including the next delim character and
+	stores the text, with a NUL behind it, in *lineptr. The buffer grows
+	with realloc() as needed; *lineptr and *n are then updated. Start
+	with *lineptr set to NULL and *n to 0, use the same variables for
+	every call, and free(*lineptr) at the end.
+
+   INPUTS
+	lineptr - address of the buffer pointer
+	n - address of the buffer size
+	delim - character that ends the text
+	stream - FILE *
+
+   RESULT
+	Number of bytes read, including the delimiter but not the NUL. -1 at
+	end of file if nothing was read, on a read error, or with errno
+	EINVAL (an argument is NULL) or ENOMEM.
+
+   NOTES
+	A last line without delimiter is returned as it is. A buffer in
+	*lineptr must come from malloc(); any other pointer panics when it
+	has to grow.
+
+   SEE ALSO
+	getline, fgets
+
+   (LVO bias -1026)
+
 cclib.library/fputs                                        cclib.library/fputs
    NAME
 	fputs -- write a string to a stream
@@ -1643,17 +2287,19 @@ cclib.library/scanf                                        cclib.library/scanf
 	Registers: a0=format, a1=args
 
    FUNCTION
-	Reads formatted input from the task's stdin stream under control of a format string. At the LVO boundary the call takes a format pointer and an APTR args array in RawDoFmt style; the C compiler wraps variable arguments into that array. Whitespace in the format is skipped in the input. Literal characters must match the next non-whitespace input character. Each conversion reads a field and, unless suppressed with '*', stores into the next pointer taken from the args array. Integer conversions %d, %i, %u, %x, %X, %o and %p store a 32-bit LONG by default on the Amiga; prefix %h stores a short, and %l or %ld stores a long. Floating conversions %e, %f and %g read a DOUBLE; the args array must supply two consecutive LONG words for the IEEE value, and mathieeedoubbas must be available through SetupSTDIO mathbase.
+	Reads formatted input from the task's stdin stream under control of a format string. At the LVO boundary the call takes a format pointer and an APTR args array in RawDoFmt style; for C varargs #pragma tagcall passes the address of the first stack argument. White space in the format skips any white space in the input. Any other character must match the next input character exactly. Each conversion reads a field and, unless suppressed with '*', stores into the next pointer taken from the args array. Integer conversions %d, %i, %u, %x, %X, %o and %p store a 32-bit LONG by default on the Amiga; prefix %h stores a short, and %l or %ld stores a long. Floating conversions %e, %f and %g store a DOUBLE; the args array holds a pointer to it, as for every conversion, and mathieeedoubbas should be available through SetupSTDIO mathbase.
+
+	The character that ends a field, or that does not match the format, stays in the stream: the next getchar, gets or scanf reads it. After reading a number from a line, the newline is therefore still there.
 
    INPUTS
 	STRPTR format - conversion string.
 	APTR args - pointer to an array of argument pointers (RawDoFmt layout).
 
    RESULT
-	LONG - number of input items converted and assigned, or EOF if no assignment was made before end of input or a matching failure.
+	LONG - number of input items converted and assigned; 0 if the first one does not match. EOF if the input ends before the first assignment, or on an error.
 
    NOTES
-	C callers use scanf(fmt, &a, &b, ...); the library LVO receives only format and args.
+	C callers use scanf(fmt, &a, &b, ...). vscanf takes the array itself.
 
    SEE ALSO
 	printf, fscanf, fprintf, sscanf, sprintf, SetupSTDIO
@@ -1680,8 +2326,9 @@ cclib.library/printf                                      cclib.library/printf
 	task mathbase set by SetupSTDIO; without mathbase, floating output is
 	limited. Field width, precision, and justification flags follow the usual
 	printf rules. %s of NULL sets EINVAL and prints "(null)" (sentinel, no
-	panic). A pointer TypeOfMem rejects, or an unbounded %s with no NUL in
-	the first 1024 bytes, is EINVAL plus panic 20 and the conversion fails.
+	panic). A string may have any length. One that starts in or runs into
+	memory that does not exist is EINVAL plus panic 20, and the
+	conversion fails; with a precision (%.10s) no more is read than that.
 	Prefer vprintf when you already have an APTR arg block.
 
    INPUTS
@@ -1706,7 +2353,9 @@ cclib.library/fscanf                                      cclib.library/fscanf
 	Registers: a0=stream, a1=format, a2=args
 
    FUNCTION
-	Like scanf but reads from the given buffered FILE stream instead of stdin. The LVO receives the stream handle, format string, and an APTR args array in RawDoFmt style. Conversion rules, integer width defaults (%d/%u/%x as 32-bit LONG, %h for short, %ld for long), and DOUBLE handling (%e/%f/%g as two LONG words via mathieeedoubbas) are the same as scanf.
+	Like scanf but reads from the given buffered FILE stream instead of stdin. The LVO receives the stream handle, format string, and an APTR args array in RawDoFmt style. Conversion rules, integer width defaults (%d/%u/%x as 32-bit LONG, %h for short, %ld for long), and DOUBLE handling (%e/%f/%g store through a pointer to DOUBLE) are the same as scanf.
+
+	The character that ends a field, or that does not match the format, stays in the stream: the next getc, fgets or fscanf reads it. After reading a number from a line, the newline is therefore still there.
 
    INPUTS
 	APTR stream - FILE pointer opened with fopen or fdopen.
@@ -1714,7 +2363,7 @@ cclib.library/fscanf                                      cclib.library/fscanf
 	APTR args - pointer to an array of argument pointers.
 
    RESULT
-	LONG - number of items assigned, or EOF on failure before any assignment.
+	LONG - number of items assigned, 0 if the first one does not match, or EOF as for scanf.
 
    SEE ALSO
 	scanf, printf, fprintf, sscanf, sprintf
@@ -1762,7 +2411,7 @@ cclib.library/sscanf                                      cclib.library/sscanf
 	Registers: a0=s, a1=format, a2=args
 
    FUNCTION
-	Like scanf but takes input characters from a memory string rather than a stream. The LVO receives the source string, format, and APTR args array. Scanning stops at the string terminator. Integer and floating conversion rules match scanf: 32-bit LONG by default, %h for short, %ld for long, DOUBLE as two LONGs in args for %e/%f/%g with mathieeedoubbas from SetupSTDIO.
+	Like scanf but takes input characters from a memory string rather than a stream. The LVO receives the source string, format, and APTR args array. Scanning stops at the string terminator. Integer and floating conversion rules match scanf: 32-bit LONG by default, %h for short, %ld for long, a pointer to DOUBLE for %e/%f/%g.
 
    INPUTS
 	STRPTR s - NUL-terminated input string.
@@ -1770,12 +2419,92 @@ cclib.library/sscanf                                      cclib.library/sscanf
 	APTR args - pointer to an array of argument pointers.
 
    RESULT
-	LONG - number of items assigned, or EOF if none.
+	LONG - number of items assigned, 0 if the first one does not match, or EOF if the string ends before the first assignment.
 
    SEE ALSO
 	scanf, printf, fscanf, fprintf, sprintf
 
    (LVO bias -336)
+
+cclib.library/vscanf                                      cclib.library/vscanf
+   NAME
+	vscanf -- formatted input from stdin, argument array
+
+   SYNOPSIS
+	LONG vscanf(STRPTR format, APTR args);
+
+	Registers: a0=format, a1=args
+
+   FUNCTION
+	The same as scanf(), but takes the destination pointers as an array
+	or va_list instead of separate arguments. Use it in functions that
+	have variable arguments themselves.
+
+   INPUTS
+	format - format string, see scanf
+	args - va_list, or array of destination pointers
+
+   RESULT
+	As scanf().
+
+   SEE ALSO
+	scanf, vfscanf, vsscanf
+
+   (LVO bias -1002)
+
+cclib.library/vfscanf                                    cclib.library/vfscanf
+   NAME
+	vfscanf -- formatted input from a stream, argument array
+
+   SYNOPSIS
+	LONG vfscanf(APTR stream, STRPTR format, APTR args);
+
+	Registers: a0=stream, a1=format, a2=args
+
+   FUNCTION
+	The same as fscanf(), but takes the destination pointers as an array
+	or va_list instead of separate arguments. Use it in functions that
+	have variable arguments themselves.
+
+   INPUTS
+	stream - FILE *
+	format - format string, see scanf
+	args - va_list, or array of destination pointers
+
+   RESULT
+	As fscanf().
+
+   SEE ALSO
+	fscanf, vscanf, vsscanf
+
+   (LVO bias -1008)
+
+cclib.library/vsscanf                                    cclib.library/vsscanf
+   NAME
+	vsscanf -- formatted input from a string, argument array
+
+   SYNOPSIS
+	LONG vsscanf(STRPTR s, STRPTR format, APTR args);
+
+	Registers: a0=s, a1=format, a2=args
+
+   FUNCTION
+	The same as sscanf(), but takes the destination pointers as an array
+	or va_list instead of separate arguments. Use it in functions that
+	have variable arguments themselves.
+
+   INPUTS
+	s - string to read from
+	format - format string, see scanf
+	args - va_list, or array of destination pointers
+
+   RESULT
+	As sscanf().
+
+   SEE ALSO
+	sscanf, vscanf, vfscanf
+
+   (LVO bias -1014)
 
 cclib.library/sprintf                                    cclib.library/sprintf
    NAME
@@ -1814,7 +2543,7 @@ cclib.library/sprintf                                    cclib.library/sprintf
 
 cclib.library/_alloc                                      cclib.library/_alloc
    NAME
-	_alloc -- lowest-level per-task pool allocation
+	_alloc -- lowest-level pool allocation
 
    SYNOPSIS
 	APTR _alloc(APTR ud, LONG size, LONG flags);
@@ -1822,7 +2551,7 @@ cclib.library/_alloc                                      cclib.library/_alloc
 	Registers: a0=ud, d0=size, d1=flags
 
    FUNCTION
-	Allocates memory with AllocPooled from the session pool created by SetSTDIO (MEMF_ANY) and links the block on the calling task's RAM list in task_UserData. This is the lowest allocation layer used by sbrk, malloc, and internal bookkeeping. Each block is prefixed with a MemBlk header; the returned pointer points past that header. Obtain the task_UserData pointer with GetSTDIO. The pool is not chip or fast memory. The only flag honored is MEMF_CLEAR, which zeros the block through memset (longword stores and CopyMemQuick doubling). AllocPooled itself does not clear. Other flags are ignored.
+	Allocates memory with AllocPooled from the session pool created by SetSTDIO (MEMF_ANY) and links the block on the program's RAM list, which its threads share. This is the lowest allocation layer used by sbrk, malloc, and internal bookkeeping. Each block is prefixed with a MemBlk header; the returned pointer points past that header. Obtain the task_UserData pointer with GetSTDIO. The pool is not chip or fast memory. The only flag honored is MEMF_CLEAR, which zeros the block through memset (longword stores and CopyMemQuick doubling). AllocPooled itself does not clear. Other flags are ignored.
 
    INPUTS
 	APTR ud - task_UserData from GetSTDIO.
@@ -1847,7 +2576,7 @@ cclib.library/_fre                                          cclib.library/_fre
 	Registers: a0=ud, a1=ptr
 
    FUNCTION
-	Frees a block previously returned by _alloc or sbrk for the given task_UserData. The pointer must be the payload address (after the internal MemBlk header). The block must already be on ud->RAM. It is unlinked and returned to the session pool with FreePooled. A pointer that is not on RAM sets errno to EINVAL and returns; it is not passed to FreePooled.
+	Frees a block previously returned by _alloc or sbrk for the given task_UserData. The pointer must be the payload address (after the internal MemBlk header). The block is taken off the program's RAM list and returned to the session pool with FreePooled. A pointer that is not on that list sets errno to EINVAL and panics; it is not passed to FreePooled. NULL is ignored.
 
    INPUTS
 	APTR ud - task_UserData from GetSTDIO.
@@ -1874,7 +2603,7 @@ cclib.library/_freall                                    cclib.library/_freall
 	Registers: a0=ud
 
    FUNCTION
-	Walks ud->RAM and FreePooleds every MemBlk allocated through _alloc or sbrk for this task. Does not DeletePool and does not reset the heap free-list anchors used by malloc; use freeall for a full teardown including heap state and open file lists.
+	Walks ud->RAM and FreePooleds every MemBlk of the program: all memory from _alloc, sbrk, malloc and friends, also that of other threads. Does not DeletePool and does not reset the heap free-list anchors used by malloc; use freeall for a full teardown including heap state and open file lists.
 
    INPUTS
 	APTR ud - task_UserData from GetSTDIO.
@@ -1889,7 +2618,7 @@ cclib.library/_freall                                    cclib.library/_freall
 
 cclib.library/sbrk                                          cclib.library/sbrk
    NAME
-	sbrk -- grow the task RAM arena
+	sbrk -- allocate a block of RAM
 
    SYNOPSIS
 	APTR sbrk(LONG incr);
@@ -1897,7 +2626,7 @@ cclib.library/sbrk                                          cclib.library/sbrk
 	Registers: d0=incr
 
    FUNCTION
-	Allocates incr bytes through _alloc for the current task (GetSTDIO task_UserData) with MEMF_ANY and returns the payload pointer. Blocks are recorded on the task RAM list like other _alloc requests. This is the historic Unix-style arena grow used beneath the heap manager.
+	Allocates incr bytes through _alloc for the current task (GetSTDIO task_UserData) with MEMF_ANY and returns the payload pointer. Blocks are recorded on the program's RAM list like other _alloc requests. This is the historic Unix-style arena grow used beneath the heap manager.
 
    INPUTS
 	LONG incr - number of bytes to add to the RAM list.
@@ -1923,7 +2652,7 @@ cclib.library/heap_alloc                              cclib.library/heap_alloc
 	Registers: d0=size
 
    FUNCTION
-	Allocates from the per-task heap manager. If a be_free donation on lastfree is large enough, that static block is reused once and the returned pointer is not a pool block. Otherwise the request is satisfied by malloc from the session MEMF_ANY pool. malloc itself does not consult lastfree.
+	Allocates from the program's heap. If a be_free donation on lastfree is large enough, that static block is reused once and the returned pointer is not a pool block. Otherwise the request is satisfied by malloc from the session MEMF_ANY pool. malloc itself does not consult lastfree.
 
    INPUTS
 	ULONG size - minimum payload bytes required.
@@ -1946,7 +2675,7 @@ cclib.library/heap_free                                cclib.library/heap_free
 	Registers: a0=ptr
 
    FUNCTION
-	Returns memory obtained from heap_alloc (or malloc/calloc/realloc) to the per-task heap. heap_free calls free. A pool block is released through _fre. A pointer that heap_alloc returned from a be_free donation is dropped and is not FreePooled.
+	Returns memory obtained from heap_alloc (or malloc/calloc/realloc) to the program's heap. heap_free calls free. A pool block is returned to the session pool. A pointer that heap_alloc returned from a be_free donation is dropped and is not FreePooled.
 
    INPUTS
 	APTR ptr - pointer from heap_alloc, malloc, calloc, or realloc.
@@ -1961,7 +2690,7 @@ cclib.library/heap_free                                cclib.library/heap_free
 
 cclib.library/malloc                                      cclib.library/malloc
    NAME
-	malloc -- allocate bytes from the task heap
+	malloc -- allocate bytes from the heap
 
    SYNOPSIS
 	APTR malloc(ULONG size);
@@ -1969,7 +2698,7 @@ cclib.library/malloc                                      cclib.library/malloc
 	Registers: d0=size
 
    FUNCTION
-	Allocates at least size bytes from the calling task's session pool (MEMF_ANY). The requested size is rounded up to a multiple of eight bytes; malloc_size reports the rounded value. A ULONG size word precedes the returned pointer. The pool does not select chip or fast RAM. Sets errno to ENOMEM on failure.
+	Allocates at least size bytes from the program's session pool (MEMF_ANY). The requested size is rounded up to a multiple of eight bytes; malloc_size reports the rounded value. A ULONG size word precedes the returned pointer. The pool does not select chip or fast RAM. Sets errno to ENOMEM on failure, also for a size too large to round up. Threads of one program may free each other's blocks.
 
    INPUTS
 	ULONG size - minimum number of payload bytes.
@@ -1995,7 +2724,7 @@ cclib.library/calloc                                      cclib.library/calloc
 	Registers: d0=nelem, d1=elsize
 
    FUNCTION
-	Allocates nelem * elsize bytes from the per-task session pool (same MEMF_ANY pool as malloc), then zeros the user bytes with memset. AllocPooled has no MEMF_CLEAR, so this is the clear-after-alloc path: longword stores and CopyMemQuick doubling, not a byte loop and not BltClear. Returns NULL and sets errno to ENOMEM if the product overflows or the allocation fails.
+	Allocates nelem * elsize bytes from the session pool (same MEMF_ANY pool as malloc), then zeros the user bytes with memset. AllocPooled has no MEMF_CLEAR, so this is the clear-after-alloc path: longword stores and CopyMemQuick doubling, not a byte loop and not BltClear. Returns NULL and sets errno to ENOMEM if the product overflows or the allocation fails.
 
    INPUTS
 	ULONG nelem - number of elements.
@@ -2043,7 +2772,7 @@ cclib.library/free                                          cclib.library/free
 	Registers: a0=ptr
 
    FUNCTION
-	Returns a block allocated by malloc, calloc, or realloc to the session pool. The pointer is adjusted back to the internal header and released through _fre on the current task's task_UserData. NULL is ignored. A pointer heap_alloc returned from a be_free donation is dropped and is not FreePooled. A pointer that is neither a live pool block nor that donation sets errno to EINVAL and panics.
+	Returns a block allocated by malloc, calloc, or realloc to the session pool. The pointer is adjusted back to the internal header and returned with FreePooled. The time this takes does not depend on the number of blocks. Any thread of the program may free the block. NULL is ignored. A pointer heap_alloc returned from a be_free donation is dropped and is not FreePooled. A pointer that is neither a live pool block nor that donation sets errno to EINVAL and panics.
 
    INPUTS
 	APTR ptr - payload pointer from malloc family.
@@ -2073,7 +2802,7 @@ cclib.library/be_free                                    cclib.library/be_free
 
    INPUTS
 	APTR ptr - start of static buffer to donate.
-	ULONG size - size of the buffer in bytes (rounded up internally).
+	ULONG size - size of the buffer in bytes (rounded down to a multiple of 8).
 
    RESULT
 	None.
@@ -2102,7 +2831,7 @@ cclib.library/malloc_size                            cclib.library/malloc_size
 	APTR ptr - payload pointer from the malloc family.
 
    RESULT
-	ULONG - rounded payload size, or 0 if ptr is NULL.
+	ULONG - rounded payload size, or 0 if ptr is NULL. Any other pointer that is not a heap block sets EINVAL and panics.
 
    SEE ALSO
 	malloc, calloc, realloc, heap_alloc
@@ -2111,13 +2840,13 @@ cclib.library/malloc_size                            cclib.library/malloc_size
 
 cclib.library/freeall                                    cclib.library/freeall
    NAME
-	freeall -- release all task heap and buffers
+	freeall -- release the program's heap and buffers
 
    SYNOPSIS
 	void freeall(void);
 
    FUNCTION
-	Calls closeall, then _freall to return every pooled _alloc block to the session pool, resets the heap anchors, and clears the OpenFiles and StreamFiles lists for the current task. closeall runs even if the caller forgot it, so DOS handles are closed before the lists are dropped. DeletePool is left to ClearSTDIO.
+	Calls closeall, then _freall to return every pooled _alloc block to the session pool, resets the heap anchors, and clears the descriptor and StreamFiles tables. This affects all threads of the program. closeall runs even if the caller forgot it, so DOS handles are closed before the lists are dropped. DeletePool is left to ClearSTDIO.
 
    INPUTS
 	None.
@@ -2434,7 +3163,7 @@ cclib.library/atof                                          cclib.library/atof
 	Registers: a0=s
 
    FUNCTION
-	Parses a floating-point literal from a string into an IEEE double-precision value. When SetupSTDIO has installed mathieeedoubbas as mathbase, conversion uses the IEEE library for full accuracy. Without mathbase, a fixed-point fallback builds IEEE bits using integer arithmetic only.
+	Converts like strtod(s, NULL), but does not set errno.
 
    INPUTS
 	STRPTR s - string to convert.
@@ -2442,13 +3171,207 @@ cclib.library/atof                                          cclib.library/atof
    RESULT
 	DOUBLE - converted value, or 0.0 if no conversion could be made.
 
-   NOTES
-	Requires SetupSTDIO mathbase for mathieeedoubbas IEEE helpers.
-
    SEE ALSO
-	atoi, atol, ltoa, SetupSTDIO
+	strtod, atoi, atol, ltoa
 
    (LVO bias -498)
+
+cclib.library/strtol                                      cclib.library/strtol
+   NAME
+	strtol -- convert a string to a signed long
+
+   SYNOPSIS
+	LONG strtol(STRPTR s, STRPTR *endp, LONG base);
+
+	Registers: a0=s, a1=endp, d0=base
+
+   FUNCTION
+	Skips white space, takes an optional sign and then as many digits of
+	the given base as follow. Letters of either case stand for the digits
+	from 10 up. With base 0 the text decides: 0x means 16, a leading 0
+	means 8, anything else 10. With base 16 a leading 0x is skipped.
+
+   INPUTS
+	s - string
+	endp - receives the address of the first character not used, or NULL
+	base - 2 to 36, or 0
+
+   RESULT
+	The number. 0 if there is none; *endp is then s. Out of range:
+	2147483647 or -2147483648 with errno ERANGE. An invalid base gives 0
+	with errno EINVAL.
+
+   SEE ALSO
+	strtoul, strtoll, atol
+
+   (LVO bias -1032)
+
+cclib.library/strtoul                                    cclib.library/strtoul
+   NAME
+	strtoul -- convert a string to an unsigned long
+
+   SYNOPSIS
+	ULONG strtoul(STRPTR s, STRPTR *endp, LONG base);
+
+	Registers: a0=s, a1=endp, d0=base
+
+   FUNCTION
+	Skips white space, takes an optional sign and then as many digits of
+	the given base as follow. Letters of either case stand for the digits
+	from 10 up. With base 0 the text decides: 0x means 16, a leading 0
+	means 8, anything else 10. With base 16 a leading 0x is skipped.
+
+   INPUTS
+	s - string
+	endp - receives the address of the first character not used, or NULL
+	base - 2 to 36, or 0
+
+   RESULT
+	The number. 0 if there is none; *endp is then s. Out of range:
+	4294967295 with errno ERANGE. An invalid base gives 0 with errno
+	EINVAL.
+
+   NOTES
+	A minus sign is accepted and negates the result, so "-1" gives
+	4294967295.
+
+   SEE ALSO
+	strtol, strtoull
+
+   (LVO bias -1038)
+
+cclib.library/strtod                                      cclib.library/strtod
+   NAME
+	strtod -- convert a string to a double
+
+   SYNOPSIS
+	DOUBLE strtod(STRPTR s, STRPTR *endp);
+
+	Registers: a0=s, a1=endp
+
+   FUNCTION
+	Skips white space and converts a decimal number with optional sign,
+	fraction and exponent. The decimal point is always a dot. The result
+	is the double nearest to the number. No mathbase is needed.
+
+   INPUTS
+	s - string
+	endp - receives the address of the first character not used, or NULL
+
+   RESULT
+	The number as an IEEE double. 0.0 if there is none; *endp is then s.
+	If the number is too large, infinity (HUGE_VAL) with its sign and
+	errno ERANGE. If it is too small for a double, 0.0 with errno ERANGE.
+
+   NOTES
+	errno is not changed otherwise. Set it to 0 before the call to tell
+	an error from an earlier one.
+
+	Hexadecimal numbers, "inf" and "nan" are not recognised. An e without
+	digits after it does not belong to the number: for "1e" the result is
+	1.0 and *endp points at the e.
+
+   SEE ALSO
+	atof, strtol
+
+   (LVO bias -1044)
+
+cclib.library/atoll                                        cclib.library/atoll
+   NAME
+	atoll -- convert a string to a long, base 10
+
+   SYNOPSIS
+	LONG atoll(STRPTR s);
+
+	Registers: a0=s
+
+   FUNCTION
+	The same as strtol(s, NULL, 10).
+
+   INPUTS
+	s - string
+
+   RESULT
+	A 32-bit LONG, not a 64-bit number. Out of range: the nearest limit,
+	with errno ERANGE.
+
+   NOTES
+	Use strtoll() for 64-bit numbers.
+
+   SEE ALSO
+	strtoll, strtol, atol
+
+   (LVO bias -1050)
+
+cclib.library/strtoll                                    cclib.library/strtoll
+   NAME
+	strtoll -- convert a string to a signed 64-bit number
+
+   SYNOPSIS
+	void strtoll(int64 *result, STRPTR s, STRPTR *endp, LONG base);
+
+	Registers: a0=result, a1=s, a2=endp, d0=base
+
+   FUNCTION
+	Works like strtol() for 64 bits. A library function cannot return 64
+	bits in one register, so the number is stored at result.
+
+	Without a 64-bit type in the compiler, int64 is a structure with the
+	members hi and lo.
+
+   INPUTS
+	result - receives the number
+	s - string
+	endp - receives the address of the first character not used, or NULL
+	base - 2 to 36, or 0
+
+   RESULT
+	None. *result is 0 if there is no number; *endp is then s. Out of
+	range: the nearest limit with errno ERANGE. An invalid base gives 0
+	with errno EINVAL.
+
+   NOTES
+	The arguments differ from ANSI C.
+
+   SEE ALSO
+	strtoull, strtol, atoll
+
+   (LVO bias -1056)
+
+cclib.library/strtoull                                  cclib.library/strtoull
+   NAME
+	strtoull -- convert a string to an unsigned 64-bit number
+
+   SYNOPSIS
+	void strtoull(uint64 *result, STRPTR s, STRPTR *endp, LONG base);
+
+	Registers: a0=result, a1=s, a2=endp, d0=base
+
+   FUNCTION
+	Works like strtoul() for 64 bits and stores the number at result; see
+	strtoll.
+
+	Without a 64-bit type in the compiler, uint64 is a structure with the
+	members hi and lo.
+
+   INPUTS
+	result - receives the number
+	s - string
+	endp - receives the address of the first character not used, or NULL
+	base - 2 to 36, or 0
+
+   RESULT
+	None. *result is 0 if there is no number; *endp is then s. Out of
+	range: all bits set, with errno ERANGE. An invalid base gives 0 with
+	errno EINVAL.
+
+   NOTES
+	The arguments differ from ANSI C.
+
+   SEE ALSO
+	strtoll, strtoul
+
+   (LVO bias -1062)
 
 cclib.library/ltoa                                          cclib.library/ltoa
    NAME
@@ -2497,6 +3420,168 @@ cclib.library/stoa                                          cclib.library/stoa
 	atoi, ltoa, atol
 
    (LVO bias -510)
+
+cclib.library/abs                                            cclib.library/abs
+   NAME
+	abs -- absolute value of an int
+
+   SYNOPSIS
+	LONG abs(LONG n);
+
+	Registers: d0=n
+
+   FUNCTION
+	Returns n without its sign.
+
+   INPUTS
+	n - number
+
+   RESULT
+	The absolute value. -2147483648 is returned unchanged, as it has no
+	positive counterpart.
+
+   NOTES
+	<stdlib.h> defines abs() as a macro, which evaluates its argument
+	twice. Use #undef abs to call this function.
+
+   SEE ALSO
+	labs
+
+   (LVO bias -1098)
+
+cclib.library/labs                                          cclib.library/labs
+   NAME
+	labs -- absolute value of a long
+
+   SYNOPSIS
+	LONG labs(LONG n);
+
+	Registers: d0=n
+
+   FUNCTION
+	Returns n without its sign.
+
+   INPUTS
+	n - number
+
+   RESULT
+	The absolute value. -2147483648 is returned unchanged, as it has no
+	positive counterpart.
+
+   SEE ALSO
+	abs
+
+   (LVO bias -1104)
+
+cclib.library/div                                            cclib.library/div
+   NAME
+	div -- quotient and remainder of two ints
+
+   SYNOPSIS
+	void div(div_t *result, LONG numer, LONG denom);
+
+	Registers: a0=result, d0=numer, d1=denom
+
+   FUNCTION
+	Divides numer by denom and stores quotient and remainder at result.
+	The quotient is rounded toward zero; the remainder has the sign of
+	numer.
+
+   INPUTS
+	result - div_t * that receives quot and rem
+	numer - dividend
+	denom - divisor
+
+   RESULT
+	None. If denom is 0, quot and rem are 0 and errno is EDOM.
+
+   NOTES
+	ANSI C returns the structure; here its address is the first argument.
+
+   SEE ALSO
+	ldiv
+
+   (LVO bias -1086)
+
+cclib.library/ldiv                                          cclib.library/ldiv
+   NAME
+	ldiv -- quotient and remainder of two longs
+
+   SYNOPSIS
+	void ldiv(ldiv_t *result, LONG numer, LONG denom);
+
+	Registers: a0=result, d0=numer, d1=denom
+
+   FUNCTION
+	Divides numer by denom and stores quotient and remainder at result.
+	The quotient is rounded toward zero; the remainder has the sign of
+	numer.
+
+   INPUTS
+	result - ldiv_t * that receives quot and rem
+	numer - dividend
+	denom - divisor
+
+   RESULT
+	None. If denom is 0, quot and rem are 0 and errno is EDOM.
+
+   NOTES
+	ANSI C returns the structure; here its address is the first argument.
+
+   SEE ALSO
+	div
+
+   (LVO bias -1092)
+
+cclib.library/rand                                          cclib.library/rand
+   NAME
+	rand -- pseudo-random number
+
+   SYNOPSIS
+	LONG rand(void);
+
+   FUNCTION
+	Returns the next number of a repeatable sequence. Each task has its
+	own.
+
+   INPUTS
+	None.
+
+   RESULT
+	0 to RAND_MAX (32767).
+
+   NOTES
+	Not suitable for passwords or keys.
+
+   SEE ALSO
+	srand
+
+   (LVO bias -1080)
+
+cclib.library/srand                                        cclib.library/srand
+   NAME
+	srand -- start a sequence of random numbers
+
+   SYNOPSIS
+	void srand(ULONG seed);
+
+	Registers: d0=seed
+
+   FUNCTION
+	Sets the starting point for rand() in the calling task. The same seed
+	always gives the same numbers. A program that does not call srand()
+	starts with seed 1.
+
+   INPUTS
+	seed - any number, for example time(NULL)
+
+   RESULT
+	None.
+
+   SEE ALSO
+	rand
+
+   (LVO bias -1074)
 
 cclib.library/bcmp                                          cclib.library/bcmp
    NAME
@@ -2676,6 +3761,61 @@ cclib.library/memcpy                                      cclib.library/memcpy
 
    (LVO bias -552)
 
+cclib.library/memmove                                    cclib.library/memmove
+   NAME
+	memmove -- copy memory, areas may overlap
+
+   SYNOPSIS
+	APTR memmove(APTR dst, APTR src, ULONG n);
+
+	Registers: a0=dst, a1=src, d0=n
+
+   FUNCTION
+	Copies n bytes from src to dst. The result is right even if the two
+	areas overlap.
+
+   INPUTS
+	dst - destination
+	src - source
+	n - number of bytes
+
+   RESULT
+	dst. If a pointer is NULL and n is not 0, nothing is copied and errno
+	is EINVAL.
+
+   SEE ALSO
+	memcpy, bcopy
+
+   (LVO bias -918)
+
+cclib.library/memmem                                      cclib.library/memmem
+   NAME
+	memmem -- find a byte sequence in memory
+
+   SYNOPSIS
+	APTR memmem(APTR haystack, ULONG hlen, APTR needle, ULONG nlen);
+
+	Registers: a0=haystack, d0=hlen, a1=needle, d1=nlen
+
+   FUNCTION
+	Searches the first hlen bytes of haystack for the nlen bytes of
+	needle. NUL bytes have no special meaning.
+
+   INPUTS
+	haystack - memory to search
+	hlen - its length in bytes
+	needle - bytes to find
+	nlen - their number
+
+   RESULT
+	Address of the first match, or NULL. haystack if nlen is 0. NULL with
+	errno EINVAL if a pointer is NULL or a length negative.
+
+   SEE ALSO
+	strstr, memchr
+
+   (LVO bias -924)
+
 cclib.library/memset                                      cclib.library/memset
    NAME
 	memset -- fill a memory region with a byte
@@ -2788,7 +3928,7 @@ cclib.library/strupr                                      cclib.library/strupr
 	Registers: a0=s
 
    FUNCTION
-	Walks the NUL-terminated string s and converts every lowercase letter 'a' through 'z' to the corresponding uppercase letter. All other bytes are left unchanged. The conversion is done in place; the same pointer s is returned.
+	Walks the NUL-terminated string s and converts every lowercase letter as toupper() does. All other bytes are left unchanged. The conversion is done in place; the same pointer s is returned.
 
 	This is an Amiga/CClib helper not found in strict ANSI C.
 
@@ -2802,6 +3942,30 @@ cclib.library/strupr                                      cclib.library/strupr
 	toupper, tolower, strcmpa
 
    (LVO bias -582)
+
+cclib.library/strlwr                                      cclib.library/strlwr
+   NAME
+	strlwr -- convert string to lowercase in place
+
+   SYNOPSIS
+	STRPTR strlwr(STRPTR s);
+
+	Registers: a0=s
+
+   FUNCTION
+	Converts every uppercase letter of s to lowercase, following the
+	locale if LC_CTYPE is set. The counterpart of strupr().
+
+   INPUTS
+	s - NUL-terminated string, changed in place
+
+   RESULT
+	s.
+
+   SEE ALSO
+	strupr, tolower
+
+   (LVO bias -984)
 
 cclib.library/stpcrlf                                    cclib.library/stpcrlf
    NAME
@@ -2855,6 +4019,35 @@ cclib.library/strcat                                      cclib.library/strcat
 
    (LVO bias -594)
 
+cclib.library/strlcat                                    cclib.library/strlcat
+   NAME
+	strlcat -- append a string, limited by buffer size
+
+   SYNOPSIS
+	ULONG strlcat(STRPTR dst, STRPTR src, ULONG size);
+
+	Registers: a0=dst, a1=src, d0=size
+
+   FUNCTION
+	Appends src to the string in dst. size is the size of the whole
+	buffer, not the free space. The result always ends with a NUL,
+	provided dst held a string.
+
+   INPUTS
+	dst - buffer with a string
+	src - string to append
+	size - size of dst in bytes
+
+   RESULT
+	Length the result would have with enough room. A value of size or
+	more means that it was cut off. If src is NULL, or dst is NULL and
+	size is not 0, 0 with errno EINVAL.
+
+   SEE ALSO
+	strlcpy, strcat, strncat
+
+   (LVO bias -972)
+
 cclib.library/strchr                                      cclib.library/strchr
    NAME
 	strchr -- find first byte in string
@@ -2891,14 +4084,12 @@ cclib.library/strcmp                                      cclib.library/strcmp
    FUNCTION
 	Compares the NUL-terminated strings s1 and s2 byte by byte using unsigned char values. Scanning stops at the first differing byte or at the first NUL in either string.
 
-	When utility.library is available, Strcmp may be used internally for the same semantics.
-
    INPUTS
 	s1 - first string
 	s2 - second string
 
    RESULT
-	Zero if the strings are equal. A positive LONG if s1 is greater than s2, negative if s1 is less. NULL pointers sort before non-NULL pointers.
+	Zero if the strings are equal. A positive LONG if s1 is greater than s2, negative if s1 is less. If either pointer is NULL, 0 with errno EINVAL.
 
    SEE ALSO
 	strncmp, strcmpa
@@ -2932,6 +4123,109 @@ cclib.library/strcpy                                      cclib.library/strcpy
 
    (LVO bias -612)
 
+cclib.library/strlcpy                                    cclib.library/strlcpy
+   NAME
+	strlcpy -- copy a string, limited by buffer size
+
+   SYNOPSIS
+	ULONG strlcpy(STRPTR dst, STRPTR src, ULONG size);
+
+	Registers: a0=dst, a1=src, d0=size
+
+   FUNCTION
+	Copies as much of src as fits into size bytes. The result always ends
+	with a NUL if size is not 0. Unlike strncpy() it does not fill the
+	rest of the buffer.
+
+   INPUTS
+	dst - destination buffer
+	src - string to copy
+	size - size of dst in bytes
+
+   RESULT
+	Length of src. A value of size or more means that it was cut off. If
+	src is NULL, or dst is NULL and size is not 0, 0 with errno EINVAL.
+
+   SEE ALSO
+	strlcat, strcpy, strncpy
+
+   (LVO bias -966)
+
+cclib.library/stpcpy                                      cclib.library/stpcpy
+   NAME
+	stpcpy -- copy a string, return its end
+
+   SYNOPSIS
+	STRPTR stpcpy(STRPTR dst, STRPTR src);
+
+	Registers: a0=dst, a1=src
+
+   FUNCTION
+	Copies src with its NUL to dst, like strcpy().
+
+   INPUTS
+	dst - destination buffer
+	src - string to copy
+
+   RESULT
+	Address of the NUL in dst, where the next string can be appended.
+	NULL with errno EINVAL if a pointer is NULL.
+
+   SEE ALSO
+	strcpy, stpncpy
+
+   (LVO bias -954)
+
+cclib.library/strdup                                      cclib.library/strdup
+   NAME
+	strdup -- copy a string to new memory
+
+   SYNOPSIS
+	STRPTR strdup(STRPTR s);
+
+	Registers: a0=s
+
+   FUNCTION
+	Allocates memory with malloc() and copies s into it. Release it with
+	free().
+
+   INPUTS
+	s - string to copy
+
+   RESULT
+	The copy, or NULL with errno ENOMEM or EINVAL (s is NULL).
+
+   SEE ALSO
+	strndup, malloc, free
+
+   (LVO bias -936)
+
+cclib.library/strndup                                    cclib.library/strndup
+   NAME
+	strndup -- copy the start of a string to new memory
+
+   SYNOPSIS
+	STRPTR strndup(STRPTR s, ULONG n);
+
+	Registers: a0=s, d0=n
+
+   FUNCTION
+	Allocates memory with malloc() and copies at most n characters of s
+	into it, followed by a NUL. Release it with free().
+
+   INPUTS
+	s - characters to copy; needs no NUL if it has n or more
+	n - largest number of characters
+
+   RESULT
+	The copy, or NULL with errno ENOMEM or EINVAL (s is NULL or n
+	negative).
+
+   SEE ALSO
+	strdup, strnlen
+
+   (LVO bias -942)
+
 cclib.library/strcspn                                    cclib.library/strcspn
    NAME
 	strcspn -- length of initial segment not in reject set
@@ -2952,7 +4246,7 @@ cclib.library/strcspn                                    cclib.library/strcspn
 	Number of bytes in the initial segment of s before any reject character (0 if s is NULL).
 
    SEE ALSO
-	strspn, strpbrk, strbrk
+	strspn, strpbrk
 
    (LVO bias -618)
 
@@ -2978,6 +4272,32 @@ cclib.library/strlen                                      cclib.library/strlen
 	strcpy, strcat, strncmp
 
    (LVO bias -624)
+
+cclib.library/strnlen                                    cclib.library/strnlen
+   NAME
+	strnlen -- length of a string, limited
+
+   SYNOPSIS
+	ULONG strnlen(STRPTR s, ULONG maxlen);
+
+	Registers: a0=s, d0=maxlen
+
+   FUNCTION
+	Counts the characters before the NUL, but looks at no more than
+	maxlen.
+
+   INPUTS
+	s - string
+	maxlen - largest number of characters to look at
+
+   RESULT
+	The length, or maxlen if no NUL was found. 0 with errno EINVAL if s
+	is NULL.
+
+   SEE ALSO
+	strlen, strndup
+
+   (LVO bias -948)
 
 cclib.library/strncat                                    cclib.library/strncat
    NAME
@@ -3017,9 +4337,9 @@ cclib.library/strcmpa                                    cclib.library/strcmpa
 	Registers: a0=s1, a1=s2
 
    FUNCTION
-	Compares s1 and s2 without regard to letter case. When utility.library is open, Stricmp is used. Otherwise CClib folds ASCII 'A'-'Z' to lowercase before comparing unsigned bytes.
+	Compares s1 and s2 without regard to letter case. If setlocale() has set LC_CTYPE, the locale decides. Otherwise, when utility.library is open, Stricmp is used. Otherwise CClib folds ASCII 'A'-'Z' to lowercase before comparing unsigned bytes.
 
-	This is the Amiga equivalent of strcasecmp / stricmp.
+	strcasecmp and stricmp are other names for this LVO.
 
    INPUTS
 	s1 - first string
@@ -3032,6 +4352,110 @@ cclib.library/strcmpa                                    cclib.library/strcmpa
 	strcmp, strncmp, strupr
 
    (LVO bias -636)
+
+cclib.library/strcasecmp                              cclib.library/strcasecmp
+   NAME
+	strcasecmp -- case-insensitive string compare (BSD)
+
+   SYNOPSIS
+	LONG strcasecmp(STRPTR s1, STRPTR s2);
+
+	Registers: a0=s1, a1=s2
+
+   FUNCTION
+	The standard name for strcmpa(). Both use the same LVO and behave
+	exactly alike; see strcmpa for the details.
+
+   INPUTS
+	s1 - see strcmpa
+	s2 - see strcmpa
+
+   RESULT
+	As strcmpa().
+
+   SEE ALSO
+	strcmpa, stricmp, strncasecmp
+
+   (LVO bias -636)
+
+cclib.library/stricmp                                    cclib.library/stricmp
+   NAME
+	stricmp -- case-insensitive string compare (Lattice)
+
+   SYNOPSIS
+	LONG stricmp(STRPTR s1, STRPTR s2);
+
+	Registers: a0=s1, a1=s2
+
+   FUNCTION
+	The standard name for strcmpa(). Both use the same LVO and behave
+	exactly alike; see strcmpa for the details.
+
+   INPUTS
+	s1 - see strcmpa
+	s2 - see strcmpa
+
+   RESULT
+	As strcmpa().
+
+   SEE ALSO
+	strcmpa, strcasecmp, strnicmp
+
+   (LVO bias -636)
+
+cclib.library/strncasecmp                            cclib.library/strncasecmp
+   NAME
+	strncasecmp -- case-insensitive compare, limited
+
+   SYNOPSIS
+	LONG strncasecmp(STRPTR s1, STRPTR s2, ULONG n);
+
+	Registers: a0=s1, a1=s2, d0=n
+
+   FUNCTION
+	Compares at most n characters of two strings without regard to letter
+	case, through utility.library or, when LC_CTYPE is set, by the rules
+	of the locale.
+
+   INPUTS
+	s1 - first string
+	s2 - second string
+	n - largest number of characters to compare
+
+   RESULT
+	Zero if equal, negative if s1 sorts first, positive if s2 does. 0
+	with errno EINVAL if a pointer is NULL.
+
+   SEE ALSO
+	strcasecmp, strncmp
+
+   (LVO bias -930)
+
+cclib.library/strnicmp                                  cclib.library/strnicmp
+   NAME
+	strnicmp -- case-insensitive compare, limited (Lattice)
+
+   SYNOPSIS
+	LONG strnicmp(STRPTR s1, STRPTR s2, ULONG n);
+
+	Registers: a0=s1, a1=s2, d0=n
+
+   FUNCTION
+	The standard name for strncasecmp(). Both use the same LVO and behave
+	exactly alike; see strncasecmp for the details.
+
+   INPUTS
+	s1 - see strncasecmp
+	s2 - see strncasecmp
+	n - see strncasecmp
+
+   RESULT
+	As strncasecmp().
+
+   SEE ALSO
+	strncasecmp, stricmp
+
+   (LVO bias -930)
 
 cclib.library/strncmp                                    cclib.library/strncmp
    NAME
@@ -3087,6 +4511,38 @@ cclib.library/strncpy                                    cclib.library/strncpy
 	strcpy, strncat
 
    (LVO bias -648)
+
+cclib.library/stpncpy                                    cclib.library/stpncpy
+   NAME
+	stpncpy -- copy a string to a field, return its end
+
+   SYNOPSIS
+	STRPTR stpncpy(STRPTR dst, STRPTR src, ULONG n);
+
+	Registers: a0=dst, a1=src, d0=n
+
+   FUNCTION
+	Copies at most n characters of src to dst and fills the rest of the n
+	bytes with NULs, like strncpy(). There is no NUL if src has n or more
+	characters.
+
+   INPUTS
+	dst - destination
+	src - string to copy
+	n - size of the field in bytes
+
+   RESULT
+	Address of the last byte written, dst + n - 1; dst if n is 0. NULL
+	with errno EINVAL if a pointer is NULL or n negative.
+
+   NOTES
+	POSIX returns the address of the first NUL, or dst + n if there is
+	none. Portable programs should not use the result.
+
+   SEE ALSO
+	strncpy, stpcpy
+
+   (LVO bias -960)
 
 cclib.library/strpbrk                                    cclib.library/strpbrk
    NAME
@@ -3213,6 +4669,36 @@ cclib.library/strtok                                      cclib.library/strtok
 
    (LVO bias -678)
 
+cclib.library/strtok_r                                  cclib.library/strtok_r
+   NAME
+	strtok_r -- split a string into words, reentrant
+
+   SYNOPSIS
+	STRPTR strtok_r(STRPTR s, STRPTR delim, STRPTR *saveptr);
+
+	Registers: a0=s, a1=delim, a2=saveptr
+
+   FUNCTION
+	Works like strtok(), but keeps its place in *saveptr instead of in
+	the library, so that several strings can be split at the same time.
+	Pass the string in the first call and NULL in the following ones,
+	with the same saveptr. The string is changed: a NUL replaces the
+	character behind each word.
+
+   INPUTS
+	s - string to split, or NULL to continue
+	delim - characters that separate words; may differ from call to call
+	saveptr - address of a char * for use by strtok_r
+
+   RESULT
+	The next word, or NULL if there are no more. NULL with errno EINVAL
+	if delim or saveptr is NULL.
+
+   SEE ALSO
+	strtok, strcspn, strspn
+
+   (LVO bias -978)
+
 cclib.library/strrv                                        cclib.library/strrv
    NAME
 	strrv -- reverse a string in place
@@ -3326,7 +4812,7 @@ cclib.library/toupper                                    cclib.library/toupper
 	Registers: d0=c
 
    FUNCTION
-	Returns the uppercase equivalent of the low byte of c. When utility.library is available, ToUpper is used. Otherwise ASCII 'a'-'z' are mapped to 'A'-'Z'; all other values are returned unchanged.
+	Returns the uppercase equivalent of the low byte of c. If setlocale() has set LC_CTYPE, the locale decides. Otherwise, when utility.library is available, ToUpper is used. Otherwise ASCII 'a'-'z' are mapped to 'A'-'Z'; all other values are returned unchanged.
 
    INPUTS
 	c - character code (LONG, low 8 bits used)
@@ -3338,6 +4824,503 @@ cclib.library/toupper                                    cclib.library/toupper
 	tolower, strupr, strcmpa
 
    (LVO bias -708)
+
+cclib.library/mblen                                        cclib.library/mblen
+   NAME
+	mblen -- length of a multibyte character
+
+   SYNOPSIS
+	LONG mblen(STRPTR s, ULONG n);
+
+	Registers: a0=s, d0=n
+
+   FUNCTION
+	Returns the number of bytes of the character at s. Characters are
+	single bytes: codes 1 to 255 stand for the same value as wchar_t.
+
+   INPUTS
+	s - text, or NULL
+	n - number of bytes available
+
+   RESULT
+	1 for a character, 0 for the NUL, -1 if n is 0. 0 if s is NULL: there
+	are no shift states.
+
+   SEE ALSO
+	mbtowc
+
+   (LVO bias -1308)
+
+cclib.library/mbtowc                                      cclib.library/mbtowc
+   NAME
+	mbtowc -- convert a character to wchar_t
+
+   SYNOPSIS
+	LONG mbtowc(wchar_t *pwc, STRPTR s, ULONG n);
+
+	Registers: a0=pwc, a1=s, d0=n
+
+   FUNCTION
+	Converts the character at s. Characters are single bytes: codes 1 to
+	255 stand for the same value as wchar_t.
+
+   INPUTS
+	pwc - receives the wide character, or NULL
+	s - text, or NULL
+	n - number of bytes available
+
+   RESULT
+	1 for a character, 0 for the NUL, -1 if n is 0. 0 if s is NULL: there
+	are no shift states.
+
+   SEE ALSO
+	wctomb, mbstowcs
+
+   (LVO bias -1314)
+
+cclib.library/wctomb                                      cclib.library/wctomb
+   NAME
+	wctomb -- convert a wchar_t to a character
+
+   SYNOPSIS
+	LONG wctomb(STRPTR s, wchar_t wc);
+
+	Registers: a0=s, d0=wc
+
+   FUNCTION
+	Stores wc at s. Characters are single bytes: codes 1 to 255 stand for
+	the same value as wchar_t.
+
+   INPUTS
+	s - receives the character, or NULL
+	wc - wide character
+
+   RESULT
+	1 on success. -1 with errno EILSEQ if wc is above 255. 0 if s is
+	NULL: there are no shift states.
+
+   SEE ALSO
+	mbtowc, wcstombs
+
+   (LVO bias -1320)
+
+cclib.library/mbstowcs                                  cclib.library/mbstowcs
+   NAME
+	mbstowcs -- convert a string to wide characters
+
+   SYNOPSIS
+	ULONG mbstowcs(wchar_t *pwcs, STRPTR s, ULONG n);
+
+	Registers: a0=pwcs, a1=s, d0=n
+
+   FUNCTION
+	Converts at most n characters of s, and the NUL if there is room for
+	it. Characters are single bytes: codes 1 to 255 stand for the same
+	value as wchar_t.
+
+   INPUTS
+	pwcs - buffer for n wide characters, or NULL to count only
+	s - string
+	n - size of pwcs in wide characters
+
+   RESULT
+	Number of characters without the NUL. n means that there is no NUL in
+	pwcs. 0 with errno EINVAL if s is NULL.
+
+   SEE ALSO
+	wcstombs, mbtowc
+
+   (LVO bias -1326)
+
+cclib.library/wcstombs                                  cclib.library/wcstombs
+   NAME
+	wcstombs -- convert a wide string to characters
+
+   SYNOPSIS
+	ULONG wcstombs(STRPTR s, wchar_t *pwcs, ULONG n);
+
+	Registers: a0=s, a1=pwcs, d0=n
+
+   FUNCTION
+	Converts at most n wide characters, and the NUL if there is room for
+	it. Characters are single bytes: codes 1 to 255 stand for the same
+	value as wchar_t.
+
+   INPUTS
+	s - buffer of n bytes, or NULL to count only
+	pwcs - wide string
+	n - size of s in bytes
+
+   RESULT
+	Number of bytes without the NUL. n means that there is no NUL in s.
+	(ULONG)-1 with errno EILSEQ if a character is above 255. 0 with errno
+	EINVAL if pwcs is NULL.
+
+   SEE ALSO
+	mbstowcs, wctomb
+
+   (LVO bias -1332)
+
+cclib.library/iswalnum                                  cclib.library/iswalnum
+   NAME
+	iswalnum -- test a wide character for letter or digit
+
+   SYNOPSIS
+	LONG iswalnum(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a letter or a digit. The same as isalnum() for
+	wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isalnum, towlower, towupper
+
+   (LVO bias -1338)
+
+cclib.library/iswalpha                                  cclib.library/iswalpha
+   NAME
+	iswalpha -- test a wide character for letter
+
+   SYNOPSIS
+	LONG iswalpha(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a letter. The same as isalpha() for wide
+	characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isalpha, towlower, towupper
+
+   (LVO bias -1344)
+
+cclib.library/iswcntrl                                  cclib.library/iswcntrl
+   NAME
+	iswcntrl -- test a wide character for control character
+
+   SYNOPSIS
+	LONG iswcntrl(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a control character. The same as iscntrl() for
+	wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	iscntrl, towlower, towupper
+
+   (LVO bias -1350)
+
+cclib.library/iswdigit                                  cclib.library/iswdigit
+   NAME
+	iswdigit -- test a wide character for decimal digit
+
+   SYNOPSIS
+	LONG iswdigit(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a digit from 0 to 9. The same as isdigit() for
+	wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isdigit, towlower, towupper
+
+   (LVO bias -1356)
+
+cclib.library/iswgraph                                  cclib.library/iswgraph
+   NAME
+	iswgraph -- test a wide character for visible character
+
+   SYNOPSIS
+	LONG iswgraph(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a character with a visible shape: letters, digits
+	and punctuation, but not the space. The same as isgraph() for wide
+	characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isgraph, towlower, towupper
+
+   (LVO bias -1362)
+
+cclib.library/iswlower                                  cclib.library/iswlower
+   NAME
+	iswlower -- test a wide character for lowercase letter
+
+   SYNOPSIS
+	LONG iswlower(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a lowercase letter. The same as islower() for wide
+	characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	islower, towlower, towupper
+
+   (LVO bias -1368)
+
+cclib.library/iswprint                                  cclib.library/iswprint
+   NAME
+	iswprint -- test a wide character for printable character
+
+   SYNOPSIS
+	LONG iswprint(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a printable character, including the space. The
+	same as isprint() for wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isprint, towlower, towupper
+
+   (LVO bias -1374)
+
+cclib.library/iswpunct                                  cclib.library/iswpunct
+   NAME
+	iswpunct -- test a wide character for punctuation
+
+   SYNOPSIS
+	LONG iswpunct(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a punctuation character. The same as ispunct() for
+	wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	ispunct, towlower, towupper
+
+   (LVO bias -1380)
+
+cclib.library/iswspace                                  cclib.library/iswspace
+   NAME
+	iswspace -- test a wide character for white space
+
+   SYNOPSIS
+	LONG iswspace(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is white space: space, tab, newline, vertical tab,
+	form feed or return. The same as isspace() for wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isspace, towlower, towupper
+
+   (LVO bias -1386)
+
+cclib.library/iswupper                                  cclib.library/iswupper
+   NAME
+	iswupper -- test a wide character for uppercase letter
+
+   SYNOPSIS
+	LONG iswupper(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is an uppercase letter. The same as isupper() for
+	wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isupper, towlower, towupper
+
+   (LVO bias -1392)
+
+cclib.library/iswxdigit                                cclib.library/iswxdigit
+   NAME
+	iswxdigit -- test a wide character for hexadecimal digit
+
+   SYNOPSIS
+	LONG iswxdigit(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a hexadecimal digit: 0-9, a-f or A-F. The same as
+	isxdigit() for wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isxdigit, towlower, towupper
+
+   (LVO bias -1398)
+
+cclib.library/iswblank                                  cclib.library/iswblank
+   NAME
+	iswblank -- test a wide character for space or tab
+
+   SYNOPSIS
+	LONG iswblank(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a space or a tab. The same as isblank() for wide
+	characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isblank, towlower, towupper
+
+   (LVO bias -1404)
+
+cclib.library/iswascii                                  cclib.library/iswascii
+   NAME
+	iswascii -- test a wide character for 7-bit character
+
+   SYNOPSIS
+	LONG iswascii(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a 7-bit ASCII code, 0 to 127. The same as
+	isascii() for wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	Not 0 if it is, else 0. WEOF and values above 255 give 0.
+
+   SEE ALSO
+	isascii, towlower, towupper
+
+   (LVO bias -1410)
+
+cclib.library/towlower                                  cclib.library/towlower
+   NAME
+	towlower -- convert a wide character to lowercase
+
+   SYNOPSIS
+	LONG towlower(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	The same as tolower() for wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	The lowercase letter, or c if there is none. WEOF and values above
+	255 are returned unchanged.
+
+   SEE ALSO
+	towupper, tolower
+
+   (LVO bias -1416)
+
+cclib.library/towupper                                  cclib.library/towupper
+   NAME
+	towupper -- convert a wide character to uppercase
+
+   SYNOPSIS
+	LONG towupper(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	The same as toupper() for wide characters.
+
+   INPUTS
+	c - wide character or WEOF
+
+   RESULT
+	The uppercase letter, or c if there is none. WEOF and values above
+	255 are returned unchanged.
+
+   SEE ALSO
+	towlower, toupper
+
+   (LVO bias -1422)
 
 cclib.library/quicksort                                cclib.library/quicksort
    NAME
@@ -3395,6 +5378,40 @@ cclib.library/qsort                                        cclib.library/qsort
 
    (LVO bias -720)
 
+cclib.library/bsearch                                    cclib.library/bsearch
+   NAME
+	bsearch -- search a sorted array
+
+   SYNOPSIS
+	APTR bsearch(APTR key, APTR base, ULONG nel, ULONG width,
+	    APTR compar);
+
+	Registers: a0=key, a1=base, d0=nel, d1=width, a2=compar
+
+   FUNCTION
+	Finds an element equal to key in an array sorted in ascending order
+	by the same compar, for example with qsort(). compar gets key as its
+	first and an element as its second argument.
+
+   INPUTS
+	key - element to look for, width bytes long
+	base - first element of the array
+	nel - number of elements
+	width - size of an element in bytes
+	compar - compare function, as for qsort
+
+   RESULT
+	Address of a matching element, or NULL if there is none. NULL with
+	errno EINVAL if a pointer is NULL.
+
+   NOTES
+	If several elements match, any of them may be returned.
+
+   SEE ALSO
+	qsort
+
+   (LVO bias -1068)
+
 cclib.library/cli_parse                                cclib.library/cli_parse
    NAME
 	cli_parse -- parse CLI argument vector for SetupSTDIO
@@ -3405,7 +5422,7 @@ cclib.library/cli_parse                                cclib.library/cli_parse
 	Registers: a0=ud, d0=alen, a1=aptr
 
    FUNCTION
-	Builds argc/argv in task_UserData from the CLI startup argument block. argv[0] is taken from the CLI command name BSTR when available; remaining tokens are split from aptr (whitespace separated, up to alen bytes). Memory is allocated from the per-task heap via _alloc.
+	Builds argc/argv in task_UserData from the CLI startup argument block. argv[0] is taken from the CLI command name BSTR when available; the rest is split from aptr (up to alen bytes) at blanks. An argument that starts with a double quote runs to the closing quote, as in ReadArgs(): "a b" is one argument, "" an empty one, and inside quotes *" is a quote, ** an asterisk, *N a newline and *E an escape. Memory is allocated from the program's heap via _alloc.
 
 	SetupSTDIO calls cli_parse for CLI-launched programs so main(argc,argv) wrappers see a conventional argv.
 
@@ -3444,10 +5461,10 @@ cclib.library/wb_parse                                  cclib.library/wb_parse
 	wbm - pointer to struct WBStartup message
 
    RESULT
-	1 if parsing succeeded (and WINDOW opened when present), 0 on failure.
+	1 if a WINDOW was opened, else 0. argc and argv are set in both cases.
 
    NOTES
-	Workbench programs need WINDOW in the icon tooltypes for console I/O. icon.library is opened temporarily.
+	Workbench programs need WINDOW in the icon tooltypes for console I/O. icon.library is opened once and stays open until the library is expunged.
 
    SEE ALSO
 	cli_parse, SetupSTDIO, wb_exec
@@ -3568,7 +5585,7 @@ cclib.library/vsnprintf                                cclib.library/vsnprintf
    SEE ALSO
 	snprintf, vsprintf, sprintf
 
-   (LVO bias -972)
+   (LVO bias -996)
 
 cclib.library/snprintf                                  cclib.library/snprintf
    NAME
@@ -3577,7 +5594,7 @@ cclib.library/snprintf                                  cclib.library/snprintf
    SYNOPSIS
 	LONG snprintf(STRPTR s, ULONG n, STRPTR format, ...);
 
-	Same LVO bias as vsnprintf (−972). Registers match vsnprintf;
+	Same LVO bias as vsnprintf (-996). Registers match vsnprintf;
 	a2 receives a pointer to the first stack vararg.
 
    FUNCTION
@@ -3588,7 +5605,7 @@ cclib.library/snprintf                                  cclib.library/snprintf
    SEE ALSO
 	vsnprintf, sprintf
 
-   (LVO bias -972, ==varargs alias)
+   (LVO bias -996, ==varargs alias)
 
 cclib.library/fgetpos                                    cclib.library/fgetpos
    NAME
@@ -3818,12 +5835,12 @@ cclib.library/difftime                                  cclib.library/difftime
 	difftime -- difference between two time values
 
    SYNOPSIS
-	LONG difftime(LONG time1, LONG time0);
+	DOUBLE difftime(LONG time1, LONG time0);
 
 	Registers: d0=time1, d1=time0
 
    FUNCTION
-	Returns time1 minus time0 as a signed LONG. Both values are expected to be Amiga-epoch seconds from time() or mktime().
+	Returns time1 minus time0 as an IEEE double. Without a mathbase (see SetupSTDIO) the result is 0.0. Both values are expected to be Amiga-epoch seconds from time() or mktime().
 
    INPUTS
 	time1 - later time value
@@ -3836,6 +5853,91 @@ cclib.library/difftime                                  cclib.library/difftime
 	time, mktime, clock
 
    (LVO bias -810)
+
+cclib.library/sleep                                        cclib.library/sleep
+   NAME
+	sleep -- wait for a number of seconds
+
+   SYNOPSIS
+	ULONG sleep(ULONG seconds);
+
+	Registers: d0=seconds
+
+   FUNCTION
+	Lets the calling task wait without using processor time. The delay
+	uses timer.device and can be ended with Ctrl-C, which calls the abort
+	handler (see SetAbortFunc).
+
+   INPUTS
+	seconds - time to wait
+
+   RESULT
+	0 when the time has passed. seconds if Ctrl-C ended the wait and the
+	abort handler returned, or if timer.device is not available (errno
+	EINVAL).
+
+   SEE ALSO
+	usleep, nanosleep
+
+   (LVO bias -1182)
+
+cclib.library/usleep                                      cclib.library/usleep
+   NAME
+	usleep -- wait for a number of microseconds
+
+   SYNOPSIS
+	LONG usleep(ULONG usec);
+
+	Registers: d0=usec
+
+   FUNCTION
+	Lets the calling task wait without using processor time. The delay
+	uses timer.device and can be ended with Ctrl-C, which calls the abort
+	handler (see SetAbortFunc).
+
+   INPUTS
+	usec - time to wait; may be more than a second
+
+   RESULT
+	0 on success. -1 with errno EINTR if Ctrl-C ended the wait and the
+	abort handler returned, or EINVAL if timer.device is not available.
+
+   SEE ALSO
+	sleep, nanosleep
+
+   (LVO bias -1188)
+
+cclib.library/nanosleep                                cclib.library/nanosleep
+   NAME
+	nanosleep -- wait for a precise time
+
+   SYNOPSIS
+	LONG nanosleep(struct timespec *req, struct timespec *rem);
+
+	Registers: a0=req, a1=rem
+
+   FUNCTION
+	Waits for tv_sec seconds plus tv_nsec nanoseconds, rounded up to
+	whole microseconds. The delay uses timer.device and can be ended with
+	Ctrl-C, which calls the abort handler (see SetAbortFunc).
+
+   INPUTS
+	req - time to wait; tv_nsec from 0 to 999999999
+	rem - receives the time not waited, or NULL
+
+   RESULT
+	0 on success. -1 with errno EINTR if Ctrl-C ended the wait and the
+	abort handler returned, or EINVAL if req is NULL or not valid, or
+	timer.device is not available.
+
+   NOTES
+	After EINTR rem holds the full time, as the time already waited is
+	not known.
+
+   SEE ALSO
+	sleep, usleep
+
+   (LVO bias -1194)
 
 cclib.library/strftime                                  cclib.library/strftime
    NAME
@@ -3862,6 +5964,49 @@ cclib.library/strftime                                  cclib.library/strftime
 	asctime, gmtime, localtime
 
    (LVO bias -816)
+
+cclib.library/strptime                                  cclib.library/strptime
+   NAME
+	strptime -- convert text to a broken-down time
+
+   SYNOPSIS
+	STRPTR strptime(STRPTR s, STRPTR format, struct tm *tm);
+
+	Registers: a0=s, a1=format, a2=tm
+
+   FUNCTION
+	Reads s as described by format and stores the values in tm:
+
+	%Y          year with century
+	%y          two digits; 69-99 is 19xx, 00-68 is 20xx
+	%m %d       month 1-12, day of the month
+	%H %M %S    hour, minute, second
+	%b %B       month name, in full or its first three letters
+	%a %A       day name, in full or its first three letters
+	%%          a percent sign
+
+	Names are English and may be in either case. A space in format skips
+	any blanks and tabs, other characters must match exactly.
+
+   INPUTS
+	s - text
+	format - format string
+	tm - struct tm * to fill in
+
+   RESULT
+	Address of the first character not used, or NULL if the text does not
+	match, format has another conversion, or an argument is NULL. errno
+	is not set.
+
+   NOTES
+	Members without a conversion in format are left alone, and values are
+	not checked against their range. Clear tm before the call; mktime()
+	then brings it into order.
+
+   SEE ALSO
+	strftime, mktime
+
+   (LVO bias -1224)
 
 cclib.library/scdir                                        cclib.library/scdir
    NAME
@@ -3917,6 +6062,89 @@ cclib.library/scdir_clean                            cclib.library/scdir_clean
 
    (LVO bias -828)
 
+cclib.library/opendir                                    cclib.library/opendir
+   NAME
+	opendir -- open a directory for reading
+
+   SYNOPSIS
+	APTR opendir(STRPTR name);
+
+	Registers: a0=name
+
+   FUNCTION
+	Locks the directory and returns a DIR * for readdir(). The threads of
+	a program may share it, but only one should read from it at a time.
+
+   INPUTS
+	name - path of the directory
+
+   RESULT
+	DIR *, or NULL with errno ENOENT, ENOTDIR (name is a file), ENOMEM,
+	EINVAL or another translated IoErr().
+
+   NOTES
+	Directories still open at the end of the session are closed then.
+
+   SEE ALSO
+	readdir, closedir, scdir
+
+   (LVO bias -1164)
+
+cclib.library/readdir                                    cclib.library/readdir
+   NAME
+	readdir -- read the next directory entry
+
+   SYNOPSIS
+	APTR readdir(APTR dir);
+
+	Registers: a0=dir
+
+   FUNCTION
+	Returns the next entry. There are no "." and ".." entries. The result
+	is part of the DIR and is overwritten by the next call.
+
+   INPUTS
+	dir - DIR * from opendir
+
+   RESULT
+	struct dirent * with the name in d_name, or NULL. At the end of the
+	directory errno is left alone; after an error it is set. Set errno to
+	0 before the call to tell them apart.
+
+   NOTES
+	A closed or invalid DIR * sets EBADF and panics.
+
+   SEE ALSO
+	opendir, closedir
+
+   (LVO bias -1170)
+
+cclib.library/closedir                                  cclib.library/closedir
+   NAME
+	closedir -- close a directory
+
+   SYNOPSIS
+	LONG closedir(APTR dir);
+
+	Registers: a0=dir
+
+   FUNCTION
+	Unlocks the directory and invalidates dir.
+
+   INPUTS
+	dir - DIR * from opendir
+
+   RESULT
+	0 on success, -1 on failure.
+
+   NOTES
+	A closed or invalid DIR * sets EBADF and panics.
+
+   SEE ALSO
+	opendir, readdir
+
+   (LVO bias -1176)
+
 cclib.library/tolower                                    cclib.library/tolower
    NAME
 	tolower -- convert character to lowercase
@@ -3927,7 +6155,7 @@ cclib.library/tolower                                    cclib.library/tolower
 	Registers: d0=c
 
    FUNCTION
-	Returns the lowercase equivalent of the low byte of c. When utility.library is available, ToLower is used. Otherwise ASCII 'A'-'Z' map to 'a'-'z'; other values are unchanged.
+	Returns the lowercase equivalent of the low byte of c. If setlocale() has set LC_CTYPE, the locale decides. Otherwise, when utility.library is available, ToLower is used. Otherwise ASCII 'A'-'Z' map to 'a'-'z'; other values are unchanged.
 
    INPUTS
 	c - character code (LONG, low 8 bits used)
@@ -3936,9 +6164,514 @@ cclib.library/tolower                                    cclib.library/tolower
 	Lowercase character, or c unchanged if not uppercase.
 
    SEE ALSO
-	toupper, strupr, strcmpa
+	toupper, strlwr, setlocale
 
    (LVO bias -834)
+
+cclib.library/isalnum                                    cclib.library/isalnum
+   NAME
+	isalnum -- test for letter or digit
+
+   SYNOPSIS
+	LONG isalnum(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a letter or a digit. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isalpha, setlocale
+
+   (LVO bias -1230)
+
+cclib.library/isalpha                                    cclib.library/isalpha
+   NAME
+	isalpha -- test for letter
+
+   SYNOPSIS
+	LONG isalpha(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a letter. Uses the "C" table, or locale.library if
+	setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isalnum, isupper, islower
+
+   (LVO bias -1236)
+
+cclib.library/iscntrl                                    cclib.library/iscntrl
+   NAME
+	iscntrl -- test for control character
+
+   SYNOPSIS
+	LONG iscntrl(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a control character. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isalpha, setlocale
+
+   (LVO bias -1242)
+
+cclib.library/isdigit                                    cclib.library/isdigit
+   NAME
+	isdigit -- test for decimal digit
+
+   SYNOPSIS
+	LONG isdigit(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a digit from 0 to 9. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isxdigit, isalnum
+
+   (LVO bias -1248)
+
+cclib.library/isgraph                                    cclib.library/isgraph
+   NAME
+	isgraph -- test for visible character
+
+   SYNOPSIS
+	LONG isgraph(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a character with a visible shape: letters, digits
+	and punctuation, but not the space. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isprint, ispunct
+
+   (LVO bias -1254)
+
+cclib.library/islower                                    cclib.library/islower
+   NAME
+	islower -- test for lowercase letter
+
+   SYNOPSIS
+	LONG islower(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a lowercase letter. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isupper, tolower
+
+   (LVO bias -1260)
+
+cclib.library/isprint                                    cclib.library/isprint
+   NAME
+	isprint -- test for printable character
+
+   SYNOPSIS
+	LONG isprint(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a printable character, including the space. Uses
+	the "C" table, or locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isgraph, iscntrl
+
+   (LVO bias -1266)
+
+cclib.library/ispunct                                    cclib.library/ispunct
+   NAME
+	ispunct -- test for punctuation
+
+   SYNOPSIS
+	LONG ispunct(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a punctuation character. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isalpha, setlocale
+
+   (LVO bias -1272)
+
+cclib.library/isspace                                    cclib.library/isspace
+   NAME
+	isspace -- test for white space
+
+   SYNOPSIS
+	LONG isspace(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is white space: space, tab, newline, vertical tab,
+	form feed or return. Uses the "C" table, or locale.library if
+	setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isblank
+
+   (LVO bias -1278)
+
+cclib.library/isupper                                    cclib.library/isupper
+   NAME
+	isupper -- test for uppercase letter
+
+   SYNOPSIS
+	LONG isupper(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is an uppercase letter. Uses the "C" table, or
+	locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	islower, toupper
+
+   (LVO bias -1284)
+
+cclib.library/isxdigit                                  cclib.library/isxdigit
+   NAME
+	isxdigit -- test for hexadecimal digit
+
+   SYNOPSIS
+	LONG isxdigit(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a hexadecimal digit: 0-9, a-f or A-F. Uses the "C"
+	table, or locale.library if setlocale() has set LC_CTYPE.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name, which knows only the "C"
+	table and accepts only EOF and 0 to 255. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isdigit
+
+   (LVO bias -1290)
+
+cclib.library/isblank                                    cclib.library/isblank
+   NAME
+	isblank -- test for space or tab
+
+   SYNOPSIS
+	LONG isblank(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a space or a tab. The locale makes no difference.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isspace
+
+   (LVO bias -1296)
+
+cclib.library/isascii                                    cclib.library/isascii
+   NAME
+	isascii -- test for 7-bit character
+
+   SYNOPSIS
+	LONG isascii(LONG c);
+
+	Registers: d0=c
+
+   FUNCTION
+	Tests whether c is a 7-bit ASCII code, 0 to 127. The locale makes no
+	difference.
+
+   INPUTS
+	c - character code
+
+   RESULT
+	Not 0 if it is, else 0. Values outside 0 to 255 give 0.
+
+   NOTES
+	<ctype.h> defines a macro of this name. Define CC_CTYPE_FUNCS before
+	including it to call this function.
+
+   SEE ALSO
+	isalpha, setlocale
+
+   (LVO bias -1302)
+
+cclib.library/setlocale                                cclib.library/setlocale
+   NAME
+	setlocale -- choose or query the locale
+
+   SYNOPSIS
+	STRPTR setlocale(LONG category, STRPTR name);
+
+	Registers: d0=category, a0=name
+
+   FUNCTION
+	Sets the locale of the calling task for a category: LC_ALL,
+	LC_COLLATE, LC_CTYPE, LC_MONETARY, LC_NUMERIC, LC_TIME or
+	LC_MESSAGES. Every task starts with "C".
+
+	"C" or "POSIX" goes back to the "C" locale, for all categories. ""
+	selects the preferences of the user. Any other name is passed to
+	locale.library OpenLocale().
+
+	A task has one locale at a time: a second call with another name
+	replaces it for the categories set before as well.
+
+   INPUTS
+	category - LC_ constant from <locale.h>
+	name - name of the locale, or NULL to ask for the current one
+
+   RESULT
+	Name of the locale, "" for the preferences of the user. NULL if the
+	category is unknown, the locale cannot be opened or locale.library
+	(V38) is missing; nothing changes then. errno is not set.
+
+   NOTES
+	The string belongs to the library. Copy it before the next call.
+
+   SEE ALSO
+	localeconv, strcoll, isalpha, strftime
+
+   (LVO bias -1200)
+
+cclib.library/localeconv                              cclib.library/localeconv
+   NAME
+	localeconv -- number and currency format of the locale
+
+   SYNOPSIS
+	struct lconv *localeconv(void);
+
+   FUNCTION
+	Fills in a struct lconv for the locale of the calling task.
+
+   INPUTS
+	None.
+
+   RESULT
+	struct lconv *, declared in <locale.h>.
+
+   NOTES
+	The structure exists once in the library, for all programs. Copy what
+	you need at once: a call in another task overwrites it.
+
+   SEE ALSO
+	setlocale
+
+   (LVO bias -1206)
+
+cclib.library/strcoll                                    cclib.library/strcoll
+   NAME
+	strcoll -- compare strings in the order of the locale
+
+   SYNOPSIS
+	LONG strcoll(STRPTR s1, STRPTR s2);
+
+	Registers: a0=s1, a1=s2
+
+   FUNCTION
+	Compares two strings byte by byte like strcmp(). If LC_COLLATE is
+	set, locale.library compares them first, without regard to case and
+	accents (SC_COLLATE1), and the bytes only decide if it finds them
+	equal.
+
+   INPUTS
+	s1 - first string
+	s2 - second string
+
+   RESULT
+	Zero if equal, negative if s1 sorts first, positive if s2 does. 0
+	with errno EINVAL if a pointer is NULL.
+
+   SEE ALSO
+	strcmp, strxfrm, setlocale
+
+   (LVO bias -1212)
+
+cclib.library/strxfrm                                    cclib.library/strxfrm
+   NAME
+	strxfrm -- prepare a string for comparison
+
+   SYNOPSIS
+	ULONG strxfrm(STRPTR dest, STRPTR src, ULONG n);
+
+	Registers: a0=dest, a1=src, d0=n
+
+   FUNCTION
+	Turns src into a string that strcmp() can compare: the order of two
+	results is the order strcoll() gives for the two originals. This is
+	faster than strcoll() if the same strings are compared many times, as
+	in sorting. At most n - 1 characters are stored in dest, followed by
+	a NUL.
+
+	In the "C" locale the result is a copy of src. If LC_COLLATE is set
+	it is more than twice as long, and only good for comparing.
+
+   INPUTS
+	dest - buffer, or NULL to ask for the length
+	src - string
+	n - size of dest in bytes
+
+   RESULT
+	Length of the whole result without the NUL. A value of n or more means
+	that it was cut off. 0 with errno EINVAL if src is NULL.
+
+   NOTES
+	Results are only comparable if they were made with the same locale.
+	If there is no memory for the conversion, errno is ENOMEM and the
+	result is a copy of src. Set errno to 0 before the call to find out.
+
+   SEE ALSO
+	strcoll
+
+   (LVO bias -1218)
 
 cclib.library/setenv                                      cclib.library/setenv
    NAME
@@ -4019,7 +6752,7 @@ cclib.library/unsetenv                                  cclib.library/unsetenv
    SEE ALSO
 	setenv, getenv
 
-   (LVO bias -966)
+   (LVO bias -990)
 
 cclib.library/stat_                                        cclib.library/stat_
    NAME
@@ -4031,7 +6764,7 @@ cclib.library/stat_                                        cclib.library/stat_
 	Registers: a0=name, a1=buf
 
    FUNCTION
-	Fills the cc_stat buffer for the named file or directory. Like stat but also sets st_mode (file/directory), st_nlink (always 1), st_atime, and st_ctime from the FileInfoBlock. st_mtime and st_size are always filled; st_attr holds Amiga protection bits.
+	Fills the cc_stat buffer for the named file or directory. Like stat but also sets st_mode (S_IFDIR for a directory, S_IFREG for a file), st_nlink (always 1), st_atime, and st_ctime from the FileInfoBlock. st_mtime and st_size are always filled; st_attr holds Amiga protection bits.
 
    INPUTS
 	name - path to examine
@@ -4044,9 +6777,38 @@ cclib.library/stat_                                        cclib.library/stat_
 	stat() is the classic subset (mode/nlink/atime/ctime zeroed). Use stat_ when full POSIX-like fields are needed.
 
    SEE ALSO
-	stat, access, scdir
+	stat, fstat, access, scdir
 
    (LVO bias -852)
+
+cclib.library/fstat                                        cclib.library/fstat
+   NAME
+	fstat -- file status of a descriptor
+
+   SYNOPSIS
+	LONG fstat(LONG fd, APTR buf);
+
+	Registers: d0=fd, a0=buf
+
+   FUNCTION
+	Fills buf for the file behind fd, with the same fields as stat_().
+	Uses dos.library ExamineFH().
+
+   INPUTS
+	fd - descriptor
+	buf - pointer to cc_stat structure to fill
+
+   RESULT
+	0 on success. -1 with errno EBADF (fd not open), EINVAL (buf is NULL),
+	ENOMEM or the translated IoErr().
+
+   NOTES
+	Data still in the buffer of a FILE is not counted; call fflush() first.
+
+   SEE ALSO
+	stat_, stat, fileno
+
+   (LVO bias -1158)
 
 cclib.library/wb_exec                                    cclib.library/wb_exec
    NAME
@@ -4094,7 +6856,7 @@ cclib.library/wbexec                                      cclib.library/wbexec
 	Registers: a0=name, d0=stk, d1=pri
 
    FUNCTION
-	Convenience wrapper: allocates a stack-local cc_Child, calls wb_exec with default tool/window fields, then wait_child to block until the child exits. Synchronous Workbench launch from the parent's context.
+	Starts the program with wbAexec and waits until it exits. While it waits, the child is on the task's Children list, so if Ctrl-C ends the parent, ClearSTDIO still waits for the child and frees what it used.
 
    INPUTS
 	name - executable file name
@@ -4155,10 +6917,12 @@ cclib.library/wait_child                              cclib.library/wait_child
 	child - cc_Child pointer from wbAexec, or NULL for all
 
    RESULT
-	1 when the child has exited, 0 on error.
+	1 when the child has exited, 0 on error. A pointer that is not on the calling task's Children list, for example one already waited for, sets EINVAL and panics.
 
    NOTES
-	Also services DOS break signals via the abort handler while waiting.
+	Children belong to the task that started them; another thread cannot wait for them.
+
+	Ctrl-C calls the abort handler while waiting, if one is set.
 
    SEE ALSO
 	wait_children, wbAexec, kill
@@ -4203,7 +6967,7 @@ cclib.library/signal_child                          cclib.library/signal_child
 	sig - signal mask (ULONG)
 
    RESULT
-	1 if signalled, 0 if child or pid is NULL.
+	1 if signalled, 0 if child or pid is NULL. An unknown child sets EINVAL and panics.
 
    SEE ALSO
 	kill, wait_child, wbAexec
@@ -4226,7 +6990,7 @@ cclib.library/kill                                          cclib.library/kill
 	child - cc_Child pointer to terminate
 
    RESULT
-	Result of wait_child after signalling.
+	Result of wait_child after signalling. An unknown child sets EINVAL and panics.
 
    NOTES
 	Sends SIGBREAKF_CTRL_* bits, not arbitrary Unix signals.

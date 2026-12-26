@@ -43,8 +43,6 @@ LONG __ASM__ __SAVE_DS__ mblen(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, ULONG n))
 {
-	cc_check_break();
-
 	/* Null s: encoding is not state-dependent. */
 	if (s == (STRPTR)NULL)
 		return 0L;
@@ -63,8 +61,6 @@ LONG __ASM__ __SAVE_DS__ mbtowc(
 	__REG__(d0, ULONG n))
 {
 	UBYTE ch;
-
-	cc_check_break();
 
 	if (s == (STRPTR)NULL)
 		return 0L;
@@ -92,8 +88,6 @@ LONG __ASM__ __SAVE_DS__ wctomb(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, ULONG wc))
 {
-	cc_check_break();
-
 	/* Null s: encoding is not state-dependent. */
 	if (s == (STRPTR)NULL)
 		return 0L;
@@ -118,8 +112,6 @@ ULONG __ASM__ __SAVE_DS__ mbstowcs(
 	ULONG i;
 	ULONG *dst;
 	STRPTR src;
-
-	cc_check_break();
 
 	if (s == (STRPTR)NULL)
 	{
@@ -165,6 +157,26 @@ ULONG __ASM__ __SAVE_DS__ mbstowcs(
 	return i;
 }
 
+/*
+ * Wide counterpart of cc_strn_arg(): at most max characters, no other
+ * limit.  Looks once per 4 KB page.
+ */
+static LONG
+cc_wcs_mapped(ULONG *s, ULONG max)
+{
+	ULONG i;
+
+	for (i = 0UL; i < max; i++)
+	{
+		if ((i == 0UL || ((ULONG)(s + i) & 4095UL) < sizeof(ULONG))
+		    && !cc_buf_mapped((APTR)(s + i), sizeof(ULONG)))
+			return 0L;
+		if (s[i] == 0UL)
+			break;
+	}
+	return 1L;
+}
+
 ULONG __ASM__ __SAVE_DS__ wcstombs(
 	__REG__(a0, STRPTR s),
 	__REG__(a1, APTR pwcs),
@@ -174,16 +186,14 @@ ULONG __ASM__ __SAVE_DS__ wcstombs(
 	ULONG wc;
 	ULONG *src;
 	STRPTR dst;
-	ULONG probe;
-
-	cc_check_break();
 
 	if (pwcs == (APTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
 		return 0UL;
 	}
-	if (!cc_buf_mapped(pwcs, sizeof(ULONG)))
+	if (!cc_wcs_mapped((ULONG *)pwcs,
+	    s == (STRPTR)NULL ? 0x3FFFFFFFUL : n))
 		return 0UL;
 	if (s != (STRPTR)NULL && n > 0UL && !cc_buf_mapped((APTR)s, n))
 		return (ULONG)-1L;
@@ -194,15 +204,6 @@ ULONG __ASM__ __SAVE_DS__ wcstombs(
 
 	if (dst == (STRPTR)NULL)
 	{
-		probe = 0UL;
-		while (probe < (ULONG)CC_STR_PROBE && src[probe] != 0UL)
-			probe++;
-		if (probe == (ULONG)CC_STR_PROBE && src[probe] != 0UL)
-		{
-			cc_set_errno(CC_EINVAL);
-			cc_panic(20L);
-			return (ULONG)-1L;
-		}
 		while (src[i] != 0UL)
 		{
 			if (!cc_wchar_byte_ok(src[i]))
@@ -251,91 +252,78 @@ cc_isw_dispatch(LONG c, LONG (*fn)(cc_task_UserData *, LONG))
 LONG __ASM__ __SAVE_DS__ iswalnum(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isalnum_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswalpha(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isalpha_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswcntrl(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_iscntrl_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswdigit(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isdigit_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswgraph(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isgraph_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswlower(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_islower_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswprint(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isprint_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswpunct(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_ispunct_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswspace(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isspace_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswupper(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isupper_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswxdigit(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isxdigit_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswblank(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	return cc_isw_dispatch(c, cc_isblank_ch);
 }
 
 LONG __ASM__ __SAVE_DS__ iswascii(
 	__REG__(d0, LONG c))
 {
-	cc_check_break();
 	if (c == WEOF)
 		return 0L;
 	if (c < 0L || c > 255L)
@@ -348,7 +336,6 @@ LONG __ASM__ __SAVE_DS__ towlower(
 {
 	cc_task_UserData *ud;
 
-	cc_check_break();
 	if (c == WEOF)
 		return WEOF;
 	if (c < 0L || c > 255L)
@@ -362,7 +349,6 @@ LONG __ASM__ __SAVE_DS__ towupper(
 {
 	cc_task_UserData *ud;
 
-	cc_check_break();
 	if (c == WEOF)
 		return WEOF;
 	if (c < 0L || c > 255L)

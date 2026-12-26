@@ -12,6 +12,201 @@
 #include <errno.h>
 #include "cctest_util.h"
 
+/* Every attempt at a temporary name must be a new one. */
+static void
+ct_stdio_temp(void)
+{
+	char name[40];
+	char digit[2];
+	LONG fd;
+	LONG i;
+	LONG made;
+	LONG err;
+
+	digit[1] = '\0';
+	for (i = 0; i < 10; i++)
+	{
+		digit[0] = (char)('0' + i);
+		strcpy(name, (STRPTR)"T:cctmp");
+		strcat(name, digit);
+		remove(name);
+	}
+
+	/* One X: ten names, so the calls run into each other's files. */
+	made = 0;
+	for (i = 0; i < 10; i++)
+	{
+		strcpy(name, (STRPTR)"T:cctmpX");
+		fd = mkstemp(name);
+		if (fd == -1L)
+			break;
+		close(fd);
+		made++;
+	}
+	ct_check_long((STRPTR)"stdio", (STRPTR)"mkstemp_all_names",
+		(STRPTR)"mkstemp(\"T:cctmpX\") ten times",
+		(STRPTR)"a taken name must lead to another one until all ten exist",
+		10, made);
+
+	errno = 0;
+	strcpy(name, (STRPTR)"T:cctmpX");
+	fd = mkstemp(name);
+	err = (LONG)errno;
+	ct_check_true((STRPTR)"stdio", (STRPTR)"mkstemp_exhausted",
+		(STRPTR)"mkstemp(\"T:cctmpX\") once more",
+		(STRPTR)"with every name taken mkstemp must fail with EEXIST",
+		fd == -1L && err == EEXIST);
+	if (fd != -1L)
+		close(fd);
+
+	remove((STRPTR)"T:cctmp7");
+	strcpy(name, (STRPTR)"T:cctmpX");
+	mktemp(name);
+	ct_check_true((STRPTR)"stdio", (STRPTR)"mktemp_finds_free",
+		(STRPTR)"mktemp(\"T:cctmpX\") with only T:cctmp7 free",
+		(STRPTR)"mktemp must go on until it finds the free name",
+		strcmp(name, (STRPTR)"T:cctmp7") == 0);
+
+	for (i = 0; i < 10; i++)
+	{
+		digit[0] = (char)('0' + i);
+		strcpy(name, (STRPTR)"T:cctmp");
+		strcat(name, digit);
+		remove(name);
+	}
+
+	strcpy(name, (STRPTR)"T:cXtXXXX");
+	mktemp(name);
+	ct_check_true((STRPTR)"stdio", (STRPTR)"mktemp_last_run",
+		(STRPTR)"mktemp(\"T:cXtXXXX\")",
+		(STRPTR)"only the last run of X's is replaced",
+		strncmp(name, (STRPTR)"T:cXt", 5L) == 0 && name[5] != 'X');
+}
+
+/* The character that ends a field must be there for the next read. */
+static void
+ct_stdio_scan_pushback(void)
+{
+	APTR fp;
+	char path[40];
+	LONG a;
+	LONG b;
+	LONG n;
+	LONG c;
+	LONG pos;
+
+	strcpy(path, (STRPTR)"T:cctest_scan");
+	fp = fopen(path, (STRPTR)"w+");
+	if (fp == (APTR)NULL)
+		return;
+	fputs((STRPTR)"12,34\n56x", fp);
+	fflush(fp);
+	fseek(fp, 0, 0);
+
+	a = 0;
+	n = fscanf(fp, (STRPTR)"%ld", &a);
+	pos = ftell(fp);
+	c = getc(fp);
+	ct_check_true((STRPTR)"stdio", (STRPTR)"fscanf_keeps_delim",
+		(STRPTR)"fscanf(\"%%ld\") on \"12,34\", ftell, getc",
+		(STRPTR)"position must be 2 and getc must return the comma",
+		n == 1 && a == 12 && pos == 2 && c == (LONG)',');
+
+	b = 0;
+	n = fscanf(fp, (STRPTR)"%ld", &b);
+	c = getc(fp);
+	ct_check_true((STRPTR)"stdio", (STRPTR)"fscanf_keeps_newline",
+		(STRPTR)"fscanf(\"%%ld\") on \"34\\n\", getc",
+		(STRPTR)"the newline after the number must stay in the stream",
+		n == 1 && b == 34 && c == (LONG)'\n');
+
+	/* Unbuffered: the stream has room for exactly this one character. */
+	setvbuf(fp, (STRPTR)NULL, 3, 0);
+	fseek(fp, 6, 0);
+	a = 0;
+	n = fscanf(fp, (STRPTR)"%ld", &a);
+	b = fscanf(fp, (STRPTR)"%ld", &pos);
+	c = getc(fp);
+	ct_check_true((STRPTR)"stdio", (STRPTR)"fscanf_mismatch_unbuffered",
+		(STRPTR)"fscanf twice on \"56x\", _IONBF, then getc",
+		(STRPTR)"a failed match must leave the 'x' in the stream",
+		n == 1 && a == 56 && b == 0 && c == (LONG)'x');
+
+	fclose(fp);
+	remove(path);
+}
+
+/* "r+" on a missing file, large setvbuf, freopen of a missing file. */
+static void
+ct_stdio_regress(void)
+{
+	APTR fp;
+	char path[40];
+	char *big;
+	LONG n;
+	LONG c;
+
+	strcpy(path, (STRPTR)"T:cctest_rplus");
+	remove(path);
+	errno = 0;
+	fp = fopen(path, (STRPTR)"r+");
+	ct_check_true((STRPTR)"stdio", (STRPTR)"fopen_rplus_missing",
+		(STRPTR)"fopen(missing, \"r+\")",
+		(STRPTR)"r+ must fail with ENOENT when the file does not exist",
+		fp == (APTR)NULL && errno == ENOENT);
+	ct_check_long((STRPTR)"stdio", (STRPTR)"fopen_rplus_not_created",
+		(STRPTR)"access after fopen(missing, \"r+\")",
+		(STRPTR)"the failed fopen must not have created the file",
+		-1L, access(path, 0));
+	if (fp != (APTR)NULL)
+		fclose(fp);
+
+	/* _buflen is a WORD: 40000 used to be freed with the wrong size. */
+	fp = fopen(path, (STRPTR)"w+");
+	if (fp != (APTR)NULL)
+	{
+		ct_install_panic_hook();
+		n = setvbuf(fp, (STRPTR)NULL, 1, 40000);
+		ct_check_long((STRPTR)"stdio", (STRPTR)"setvbuf_40000",
+			(STRPTR)"setvbuf(NULL, _IOFBF, 40000)",
+			(STRPTR)"a large library-allocated buffer must be accepted",
+			0L, n);
+		(void)fputs((STRPTR)"big buffer", fp);
+		(void)fseek(fp, 0, 0);
+		c = getc(fp);
+		ct_check_long((STRPTR)"stdio", (STRPTR)"setvbuf_40000_io",
+			(STRPTR)"write, seek and read back",
+			(STRPTR)"the stream must work with that buffer",
+			(LONG)'b', c);
+		n = fclose(fp);
+		ct_check_true((STRPTR)"stdio", (STRPTR)"setvbuf_40000_fclose",
+			(STRPTR)"fclose after setvbuf(40000)",
+			(STRPTR)"the buffer must be freed cleanly",
+			n == 0L && ct_panic_hits == 0L);
+		ct_restore_panic_hook();
+	}
+
+	/* A caller's buffer beyond 32K is used in part. */
+	big = (char *)malloc(40000UL);
+	fp = fopen(path, (STRPTR)"w+");
+	if (big != (char *)NULL && fp != (APTR)NULL)
+	{
+		n = setvbuf(fp, (STRPTR)big, 1, 40000);
+		(void)fputs((STRPTR)"mine", fp);
+		(void)fseek(fp, 0, 0);
+		c = getc(fp);
+		ct_check_true((STRPTR)"stdio", (STRPTR)"setvbuf_own_40000",
+			(STRPTR)"setvbuf(own buffer, 40000)",
+			(STRPTR)"a large caller buffer must work",
+			n == 0L && c == (LONG)'m');
+	}
+	if (fp != (APTR)NULL)
+		fclose(fp);
+	if (big != (char *)NULL)
+		free(big);
+	remove(path);
+}
+
 void
 ct_suite_stdio(void)
 {
@@ -605,4 +800,8 @@ ct_suite_stdio(void)
 		(STRPTR)"errno after fread(NULL, ...)",
 		(STRPTR)"NULL fread dest must set EINVAL",
 		(LONG)EINVAL, errno);
+
+	ct_stdio_regress();
+	ct_stdio_temp();
+	ct_stdio_scan_pushback();
 }

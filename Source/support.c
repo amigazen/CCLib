@@ -7,6 +7,10 @@
  *
  * SetSTDIO attaches cc_task_UserData to the current task.  SetupSTDIO
  * wires application globals, parses CLI/WB args, and opens stdin/out/err.
+ *
+ * One root session per program.  A thread created by ccpthread.lib finds
+ * its creator's session planted in tc_UserData, and SetSTDIO makes it a
+ * member of that program instead of starting a new one.
  */
 
 #include <exec/types.h>
@@ -23,39 +27,16 @@
 #include "private/cc_internal.h"
 #include "cclib_funcs.h"
 
-/* icon.library is opened only inside wb_parse for WINDOW= tooltypes. */
 #include <proto/icon.h>
 
-/* proto/icon.h LVOs reference this global for the duration of wb_parse. */
+/*
+ * Opened by the first wb_parse and shared by every program from then on;
+ * closed at library expunge.
+ */
 struct Library *IconBase;
 
 static void cc_list_init(cc_list *l)
 {
-	l->first = (cc_node *)NULL;
-	l->last = (cc_node *)NULL;
-	l->length = 0;
-}
-
-/*
- * Free every node on a list that was allocated by add_head/add_tail
- * (layout [ULONG total][cc_node][data]).  Does not FreeMem the list
- * header - OpenFiles/StreamFiles live inside cc_task_UserData.
- */
-static void cc_list_free_nodes(cc_list *l)
-{
-	cc_node *n;
-	cc_node *next;
-	ULONG *hp;
-
-	if (l == (cc_list *)NULL)
-		return;
-	n = l->first;
-	while (n != (cc_node *)NULL) {
-		next = n->next;
-		hp = ((ULONG *)n) - 1;
-		FreeMem(hp, *hp);
-		n = next;
-	}
 	l->first = (cc_node *)NULL;
 	l->last = (cc_node *)NULL;
 	l->length = 0;
@@ -70,83 +51,129 @@ static int cc_is_space(char c)
 }
 
 /*
- * Build FileDesc + FILE for a dos BPTR via add_tail (same allocator as
- * open/fopen).  mode should include CC_O_STDIO for CLI Input/Output/
- * ErrorOutput.  If share_fd is non-NULL, reuse that FileDesc (shared BPTR,
- * refs++, Close once when refs hits 0) so stdout and stderr stay distinct
- * FILE* when ErrorOutput() equals Output().
+ * Attach a dos BPTR to one of descriptors 0..2 and make a FILE for it.
+ * mode should include CC_O_STDIO for CLI Input/Output/ErrorOutput.  If
+ * share is non-NULL, use that FileDesc (same BPTR, Close once when its last
+ * descriptor goes) so stdout and stderr stay distinct descriptors and
+ * distinct FILE* when ErrorOutput() equals Output().
  */
 static cc_FILE *cc_make_std_stream(
 	cc_task_UserData *ud,
 	BPTR fh,
 	short mode,
-	cc_FileDesc *share_fd)
+	LONG want,
+	cc_FileDesc *share)
 {
-	cc_FileDesc *fd;
+	cc_task_UserData *root;
+	cc_FileDesc *desc;
 	cc_FILE *fp;
+	LONG fd;
+	LONG busy;
 
 	if (fh == (BPTR)NULL)
 		return (cc_FILE *)NULL;
+	root = ud->root;
 
-	fd = share_fd;
-	if (fd == (cc_FileDesc *)NULL) {
-		fd = (cc_FileDesc *)add_tail((APTR)&ud->OpenFiles, (LONG)sizeof(cc_FileDesc));
-		if (fd == (cc_FileDesc *)NULL)
-			return (cc_FILE *)NULL;
-		fd->fh = fh;
-		fd->mode = mode;
-		fd->refs = 1;
-		fd->magic = CC_FD_MAGIC;
-	} else {
-		if (fd->refs < (UWORD)0xFFFF)
-			fd->refs++;
+	/* A second SetupSTDIO replaces what the first one attached. */
+	cc_lock(ud);
+	busy = (LONG)(root->tab->slot[want].desc != (cc_FileDesc *)NULL);
+	cc_unlock(ud);
+	if (busy)
+		(void)cc_close_fd(ud, want, 1L);
+
+	cc_lock(ud);
+	fp = cc_file_new(root);
+	desc = share;
+	if (fp != (cc_FILE *)NULL && desc == (cc_FileDesc *)NULL)
+		desc = cc_fd_new(root, fh, mode);
+	if (fp != (cc_FILE *)NULL && desc != (cc_FileDesc *)NULL)
+	{
+		/* The slot was emptied above, so this is exactly want. */
+		fd = cc_fd_bind(root, desc, want);
+		fp->_unit = fd;
 	}
-
-	fp = (cc_FILE *)add_tail((APTR)&ud->StreamFiles, (LONG)sizeof(cc_FILE));
-	if (fp == (cc_FILE *)NULL) {
-		if (share_fd != (cc_FileDesc *)NULL && fd->refs > 1)
-			fd->refs--;
-		return (cc_FILE *)NULL;
-	}
-
-	fp->_unit = (LONG)fd;
-	fp->_bp = (char *)NULL;
-	fp->_bend = (char *)NULL;
-	fp->_buff = (char *)NULL;
-	fp->_flags = 0;
-	fp->_bytbuf = 0;
-	fp->_buflen = 0;
-	fp->_tmpname = (char *)NULL;
-	fp->magic = CC_FP_MAGIC;
+	cc_unlock(ud);
+	/* Without a descriptor every call on the stream fails with EBADF. */
 	return fp;
+}
+
+/* FileDesc behind a standard descriptor, for BPTR sharing. */
+static cc_FileDesc *cc_std_desc(cc_task_UserData *ud, cc_FILE *fp)
+{
+	if (fp == (cc_FILE *)NULL || fp->_unit < 0L)
+		return (cc_FileDesc *)NULL;
+	return ud->root->tab->slot[CC_FD_SLOT(fp->_unit)].desc;
 }
 
 LONG __ASM__ __SAVE_DS__ SetSTDIO(void)
 {
 	struct Task *task;
 	cc_task_UserData *ud;
+	cc_task_UserData *root;
 	APTR old;
-	cc_check_break();
 
 	task = FindTask((STRPTR)NULL);
 	if (task == (struct Task *)NULL)
 		return 0;
 
+	/*
+	 * A valid session that belongs to another task was planted by
+	 * pthread_create: join that program.  Our own session here means the
+	 * program was started by RunCommand from inside another cclib program;
+	 * that is a new program, and old_ud restores the outer one.
+	 */
+	old = task->tc_UserData;
+	root = (cc_task_UserData *)NULL;
+	if (cc_ud_valid(old) && ((cc_task_UserData *)old)->parent != task)
+		root = ((cc_task_UserData *)old)->root;
+
 	ud = (cc_task_UserData *)AllocMem(sizeof(cc_task_UserData), MEMF_CLEAR | MEMF_PUBLIC);
 	if (ud == (cc_task_UserData *)NULL)
 		return 0;
 
-	/* Per-session malloc pool (NDK 3.2R4 CreatePool). */
-	ud->heap_pool = CreatePool(MEMF_ANY, CC_HEAP_PUDDLE, CC_HEAP_THRESH);
-	if (ud->heap_pool == (APTR)NULL)
+	if (root == (cc_task_UserData *)NULL)
 	{
-		FreeMem(ud, sizeof(cc_task_UserData));
-		return 0;
+		/* Per-program malloc pool (NDK 3.2R4 CreatePool). */
+		ud->heap_pool = CreatePool(MEMF_ANY, CC_HEAP_PUDDLE,
+			CC_HEAP_THRESH);
+		ud->tab = (cc_SessTab *)AllocMem(sizeof(cc_SessTab),
+			MEMF_CLEAR | MEMF_PUBLIC);
+		if (ud->heap_pool == (APTR)NULL
+		    || ud->tab == (cc_SessTab *)NULL)
+		{
+			if (ud->heap_pool != (APTR)NULL)
+				DeletePool(ud->heap_pool);
+			if (ud->tab != (cc_SessTab *)NULL)
+				FreeMem(ud->tab, sizeof(cc_SessTab));
+			FreeMem(ud, sizeof(cc_task_UserData));
+			return 0;
+		}
+		InitSemaphore(&ud->lock);
+		ud->root = ud;
+		ud->users = 1L;
+		ud->old_ud = old;
+	}
+	else
+	{
+		ud->root = root;
+		ud->old_ud = (APTR)NULL;
+		/*
+		 * From here on the program's locks are real.  Its other tasks
+		 * cannot be inside the library with the no-op version: either
+		 * threads exist already and this is set, or the only other
+		 * task is waiting in pthread_create for us.
+		 */
+		Forbid();
+		root->users++;
+		root->threaded = 1L;
+		Permit();
 	}
 	cc_locale_init(ud);
 
-	old = task->tc_UserData;
-	ud->old_ud = old;
+	ud->magic = CC_UD_MAGIC;
+	ud->self = ud;
+	ud->sp_lower = task->tc_SPLower;
+	ud->sp_upper = task->tc_SPUpper;
 	ud->parent = task;
 
 	cc_list_init(&ud->RAM);
@@ -188,13 +215,13 @@ LONG __ASM__ __SAVE_DS__ SetSTDIO(void)
 	ud->panic_mode = 0; /* CC_PANIC_ABORT */
 	ud->panic_pad = 0;
 
+	cc_session_add(ud);
 	task->tc_UserData = (APTR)ud;
 	return 1;
 }
 
 APTR __ASM__ __SAVE_DS__ GetSTDIO(void)
 {
-	cc_check_break();
 	return (APTR)cc_get_ud();
 }
 
@@ -202,7 +229,6 @@ void __ASM__ __SAVE_DS__ SetAbortFunc(
 	__REG__(a0, APTR abortfunc))
 {
 	cc_task_UserData *ud;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -213,7 +239,6 @@ void __ASM__ __SAVE_DS__ SetAbortFunc(
 void __ASM__ __SAVE_DS__ ClearAbortFunc(void)
 {
 	cc_task_UserData *ud;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -226,7 +251,6 @@ LONG __ASM__ __SAVE_DS__ SetPanicMode(
 {
 	cc_task_UserData *ud;
 	LONG prev;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -242,7 +266,6 @@ LONG __ASM__ __SAVE_DS__ SetPanicMode(
 LONG __ASM__ __SAVE_DS__ GetPanicMode(void)
 {
 	cc_task_UserData *ud;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -251,92 +274,76 @@ LONG __ASM__ __SAVE_DS__ GetPanicMode(void)
 }
 
 /*
- * Close every tracked stream and low-level file.  Flush dirty buffers and
- * delete tmpfile paths before releasing list nodes.  CLI Input/Output
- * handles (CC_O_STDIO) are not passed to dos Close().  List node
- * memory is released with the add_head/add_tail FreeMem layout.
+ * Close every stream and descriptor of the program.  Flushes dirty buffers
+ * and deletes tmpfile paths.  CLI Input/Output handles (CC_O_STDIO) are not
+ * passed to dos Close().
  */
 void __ASM__ __SAVE_DS__ closeall(void)
 {
 	cc_task_UserData *ud;
-	cc_node *n;
-	cc_FILE *fp;
-	cc_FileDesc *fd;
-	BPTR fh;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
 		return;
+	cc_close_all(ud);
+}
 
-	/* Flush and reap stream-owned resources while nodes are still linked. */
-	n = ud->StreamFiles.first;
-	while (n != (cc_node *)NULL) {
-		fp = (cc_FILE *)(n + 1);
-		if (fp->magic == CC_FP_MAGIC) {
-			if ((fp->_flags & (char)CC_DIRTY) != 0)
-				(void)fflush((APTR)fp);
-			if (fp->_tmpname != (char *)NULL) {
-				if ((fp->_flags & (char)CC_TEMP) != 0)
-					DeleteFile(fp->_tmpname);
-				FreeMem(fp->_tmpname, 32UL);
-				fp->_tmpname = (char *)NULL;
-			}
-			if (fp->_buff != (char *)NULL
-			    && fp->_buff != &fp->_bytbuf
-			    && (fp->_flags & (char)CC_ALLBUF) != 0) {
-				FreeMem(fp->_buff, (ULONG)fp->_buflen);
-				fp->_buff = (char *)NULL;
-			}
-			fp->_bp = (char *)NULL;
-			fp->_bend = (char *)NULL;
-			fp->_buflen = 0;
-			fp->magic = CC_FP_POISON;
-		}
-		n = n->next;
+/* Give back everything the program shares.  No other task is left. */
+static void cc_free_root(cc_task_UserData *ud)
+{
+	cc_task_UserData *root;
+	cc_DIR *d;
+	cc_QuarEnt *q;
+	LONG i;
+
+	root = ud->root;
+	/*
+	 * Drain open DIR list without closedir LVO: a failed closedir
+	 * (forged/stale) would leave open_dirs unchanged and spin forever.
+	 */
+	while (root->open_dirs != (APTR)NULL)
+	{
+		d = (cc_DIR *)root->open_dirs;
+		root->open_dirs = (APTR)d->next;
+		if (d->fib != (struct FileInfoBlock *)NULL)
+			FreeMem(d->fib, sizeof(struct FileInfoBlock));
+		if (d->lock != NULL)
+			UnLock(d->lock);
+		d->magic = CC_DIR_POISON;
+		FreeMem(d, sizeof(cc_DIR));
 	}
 
-	n = ud->OpenFiles.first;
-	while (n != (cc_node *)NULL) {
-		fd = (cc_FileDesc *)(n + 1);
-		fh = fd->fh;
-		if (fh != (BPTR)NULL
-		    && (fd->mode & (short)CC_O_STDIO) == 0) {
-			Close(fh);
-		}
-		fd->fh = (BPTR)NULL;
-		fd->magic = CC_FD_POISON;
-		n = n->next;
+	freeall();
+	DeletePool(root->heap_pool);
+	root->heap_pool = (APTR)NULL;
+
+	for (i = 0L; i < CC_QUARANTINE; i++)
+	{
+		q = &root->tab->quar[i];
+		if (q->mem != (APTR)NULL)
+			FreeMem(q->mem, q->size);
 	}
-
-	if (ud->stdin_p != (cc_FILE **)NULL)
-		*ud->stdin_p = (cc_FILE *)NULL;
-	if (ud->stdout_p != (cc_FILE **)NULL)
-		*ud->stdout_p = (cc_FILE *)NULL;
-	if (ud->stderr_p != (cc_FILE **)NULL)
-		*ud->stderr_p = (cc_FILE *)NULL;
-
-	cc_list_free_nodes(&ud->StreamFiles);
-	cc_list_free_nodes(&ud->OpenFiles);
+	FreeMem(root->tab, sizeof(cc_SessTab));
+	root->tab = (cc_SessTab *)NULL;
 }
 
 void __ASM__ __SAVE_DS__ ClearSTDIO(void)
 {
 	struct Task *task;
 	cc_task_UserData *ud;
-	APTR old;
+	cc_task_UserData *root;
+	LONG last;
 
 	/*
-	 * Fetch ud without cc_get_ud() - that polls Ctrl-C.  Run pthread
-	 * teardown while abort_func is still armed so a bad destructor can
-	 * still panic/abort; disarm before stream/heap teardown.
+	 * Run pthread teardown while abort_func is still armed so a bad
+	 * destructor can still panic/abort; disarm before anything shared is
+	 * touched.
 	 */
-	task = FindTask((STRPTR)NULL);
-	if (task == (struct Task *)NULL)
-		return;
-	ud = (cc_task_UserData *)task->tc_UserData;
+	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
 		return;
+	task = ud->parent;
+	root = ud->root;
 
 	if (ud->clearing)
 		return;
@@ -356,35 +363,11 @@ void __ASM__ __SAVE_DS__ ClearSTDIO(void)
 
 	ud->abort_func = (cc_ABORT_FUNC)NULL;
 
-	if (ud->parent != (struct Task *)NULL)
-		task = ud->parent;
-
 	/*
-	 * Tear down in a leak-safe order: stop directory scans, reap
-	 * children, free getenv scratch, then streams/fds and the heap.
-	 * atexit handlers are CRT-owned and must already have run.
+	 * This task's own things first.  atexit handlers are CRT-owned and
+	 * must already have run.
 	 */
 	scdir_clean();
-	/*
-	 * Drain open DIR list without closedir LVO: a failed closedir
-	 * (forged/stale) would leave open_dirs unchanged and spin forever.
-	 */
-	while (ud->open_dirs != (APTR)NULL)
-	{
-		cc_DIR *d;
-
-		d = (cc_DIR *)ud->open_dirs;
-		ud->open_dirs = (APTR)d->next;
-		if (d->magic == CC_DIR_MAGIC)
-		{
-			if (d->fib != (struct FileInfoBlock *)NULL)
-				FreeMem(d->fib, sizeof(struct FileInfoBlock));
-			if (d->lock != NULL)
-				UnLock(d->lock);
-		}
-		d->magic = CC_DIR_POISON;
-		FreeMem(d, sizeof(cc_DIR));
-	}
 	(void)kill_children();
 	if (ud->getenv_mem != (APTR)NULL)
 	{
@@ -396,24 +379,126 @@ void __ASM__ __SAVE_DS__ ClearSTDIO(void)
 		DeleteMsgPort(ud->exeport);
 		ud->exeport = (struct MsgPort *)NULL;
 	}
-	closeall();
-	freeall();
+	cc_restore_cwd(ud);
+
+	/*
+	 * If main ends while detached threads still run, write out what is
+	 * buffered but leave the shared part to the last of them.  The
+	 * pointers into the program's own variables are dropped: that memory
+	 * goes away with the program.  This happens before we give up our
+	 * claim on the root, because afterwards the root may be gone.
+	 */
+	Forbid();
+	last = (LONG)(root->users == 1L);
+	Permit();
+	if (!last && ud == root)
+	{
+		(void)cc_flush_all(ud, 1L);
+		root->stdin_p = (cc_FILE **)NULL;
+		root->stdout_p = (cc_FILE **)NULL;
+		root->stderr_p = (cc_FILE **)NULL;
+		root->errno_p = (int *)NULL;
+		root->blocksize = (LONG *)NULL;
+		root->trace_dump = (void (*)(void))NULL;
+	}
 
 	/* Drop locale before FreeMem(ud); no-op while locale stays "C". */
 	cc_locale_clear(ud);
 
-	if (ud->heap_pool != (APTR)NULL)
+	/*
+	 * When the root leaves before its threads, the last of them frees the
+	 * root's block, possibly right after this Permit().  So everything that
+	 * still needs ud is done before.  The last user keeps its session a
+	 * little longer: cc_free_root works through the library's own calls.
+	 */
+	Forbid();
+	root->users--;
+	last = (LONG)(root->users == 0L);
+	if (!last)
 	{
-		DeletePool(ud->heap_pool);
-		ud->heap_pool = (APTR)NULL;
+		/* Leave the slot alone if the application changed it. */
+		if (task->tc_UserData == (APTR)ud)
+			task->tc_UserData = ud->old_ud;
+		cc_session_remove(ud);
+	}
+	Permit();
+	if (last)
+	{
+		cc_free_root(ud);
+		if (task->tc_UserData == (APTR)ud)
+			task->tc_UserData = ud->old_ud;
+		cc_session_remove(ud);
 	}
 
-	old = ud->old_ud;
-	if (task != (struct Task *)NULL)
-		task->tc_UserData = old;
+	if (last && root != ud)
+	{
+		root->magic = 0UL;
+		FreeMem(root, sizeof(cc_task_UserData));
+	}
+	if (ud != root || last)
+	{
+		ud->magic = 0UL;
+		FreeMem(ud, sizeof(cc_task_UserData));
+	}
+	/* Next session starts with clearing=0 in its own block. */
+}
 
-	FreeMem(ud, sizeof(cc_task_UserData));
-	/* ud freed — no ud->clearing = 0; next session starts clearing=0. */
+/*
+ * Copy the next CLI argument to dst (NULL: only measure) and return the
+ * position after it, or NULL when none is left.  *len gets its length.
+ *
+ * Quoting follows ReadArgs(): an argument that starts with " runs to the
+ * closing " and may contain spaces or be empty.  Inside quotes * escapes:
+ * *" is a quote, ** an asterisk, *N a newline, *E an escape.  Quotes later
+ * in a word, and asterisks outside quotes (patterns), are ordinary.
+ */
+static STRPTR cc_next_arg(STRPTR p, STRPTR lim, char *dst, LONG *len)
+{
+	LONG n;
+	char c;
+
+	while (p < lim && cc_is_space((char)*p))
+		p++;
+	if (p >= lim)
+		return (STRPTR)NULL;
+
+	n = 0L;
+	if (*p != '"')
+	{
+		while (p < lim && !cc_is_space((char)*p))
+		{
+			if (dst != (char *)NULL)
+				dst[n] = (char)*p;
+			n++;
+			p++;
+		}
+		*len = n;
+		return p;
+	}
+
+	p++;
+	/* An unterminated quote ends with the command line. */
+	while (p < lim && *p != '"' && *p != '\n')
+	{
+		c = (char)*p;
+		if (c == '*' && p + 1 < lim && p[1] != '\n')
+		{
+			p++;
+			c = (char)*p;
+			if (c == 'N' || c == 'n')
+				c = '\n';
+			else if (c == 'E' || c == 'e')
+				c = (char)27;
+		}
+		if (dst != (char *)NULL)
+			dst[n] = c;
+		n++;
+		p++;
+	}
+	if (p < lim && *p == '"')
+		p++;
+	*len = n;
+	return p;
 }
 
 void __ASM__ __SAVE_DS__ cli_parse(
@@ -425,18 +510,18 @@ void __ASM__ __SAVE_DS__ cli_parse(
 	struct Process *pr;
 	struct CommandLineInterface *cli;
 	UBYTE *bname;
+	STRPTR p;
+	STRPTR lim;
 	LONG namelen;
 	LONG i;
 	LONG argc;
-	LONG in_token;
+	LONG len;
+	LONG text;
 	LONG need;
 	char *store;
 	char **argv;
-	char *p;
-	char *lim;
 	char *dst;
 	LONG argi;
-	cc_check_break();
 
 	u = (cc_task_UserData *)ud;
 	if (u == (cc_task_UserData *)NULL)
@@ -447,19 +532,20 @@ void __ASM__ __SAVE_DS__ cli_parse(
 	u->_arg_lin = (char *)NULL;
 	u->_arg_len = (short)alen;
 
-	/* Count tokens in the CLI argument string. */
+	/* Count with the same scanner that splits, so they cannot disagree. */
 	argc = 1; /* argv[0] = command name */
-	in_token = 0;
-	i = 0;
-	if (aptr != (STRPTR)NULL) {
-		while (i < alen) {
-			if (cc_is_space((char)aptr[i])) {
-				in_token = 0;
-			} else if (!in_token) {
-				in_token = 1;
-				argc++;
-			}
-			i++;
+	text = 1L;
+	lim = aptr;
+	if (aptr != (STRPTR)NULL && alen > 0)
+		lim = aptr + alen;
+	p = aptr;
+	while (p != (STRPTR)NULL)
+	{
+		p = cc_next_arg(p, lim, (char *)NULL, &len);
+		if (p != (STRPTR)NULL)
+		{
+			argc++;
+			text += len + 1L;
 		}
 	}
 
@@ -480,8 +566,7 @@ void __ASM__ __SAVE_DS__ cli_parse(
 	}
 
 	need = (LONG)((ULONG)(argc + 1) * sizeof(char *))
-	    + namelen + 1
-	    + ((aptr != (STRPTR)NULL && alen > 0) ? (alen + 1) : 1);
+	    + namelen + 1 + text;
 
 	store = (char *)_alloc(u, need, (LONG)(MEMF_CLEAR | MEMF_PUBLIC));
 	if (store == (char *)NULL)
@@ -507,30 +592,16 @@ void __ASM__ __SAVE_DS__ cli_parse(
 
 	argi = 1;
 	u->_arg_lin = dst;
-	if (aptr != (STRPTR)NULL && alen > 0) {
-		i = 0;
-		while (i < alen) {
-			dst[i] = (char)aptr[i];
-			i++;
-		}
-		dst[alen] = '\0';
-
-		p = u->_arg_lin;
-		lim = u->_arg_lin + alen;
-		while (p < lim && argi < argc) {
-			while (p < lim && cc_is_space(*p))
-				p++;
-			if (p >= lim)
-				break;
-			argv[argi] = p;
-			argi++;
-			while (p < lim && !cc_is_space(*p))
-				p++;
-			if (p < lim) {
-				*p = '\0';
-				p++;
-			}
-		}
+	p = aptr;
+	while (p != (STRPTR)NULL && argi < argc)
+	{
+		p = cc_next_arg(p, lim, dst, &len);
+		if (p == (STRPTR)NULL)
+			break;
+		dst[len] = '\0';
+		argv[argi] = dst;
+		argi++;
+		dst += len + 1L;
 	}
 
 	argv[argi] = (char *)NULL;
@@ -546,11 +617,11 @@ LONG __ASM__ __SAVE_DS__ wb_parse(
 	struct WBStartup *wb;
 	struct WBArg *arg;
 	struct DiskObject *dobj;
+	struct Library *lib;
 	STRPTR window;
 	BPTR olddir;
 	BPTR fh;
 	LONG ok;
-	cc_check_break();
 
 	u = (cc_task_UserData *)ud;
 	wb = (struct WBStartup *)wbm;
@@ -620,9 +691,24 @@ LONG __ASM__ __SAVE_DS__ wb_parse(
 		}
 	}
 
-	IconBase = OpenLibrary((STRPTR)"icon.library", 0L);
 	if (IconBase == (struct Library *)NULL)
-		return 0;
+	{
+		/* Two programs may be here at once: one base is published and
+		 * the other opener closes its own copy again.
+		 */
+		lib = OpenLibrary((STRPTR)"icon.library", 0L);
+		if (lib == (struct Library *)NULL)
+			return 0;
+		Forbid();
+		if (IconBase == (struct Library *)NULL)
+		{
+			IconBase = lib;
+			lib = (struct Library *)NULL;
+		}
+		Permit();
+		if (lib != (struct Library *)NULL)
+			CloseLibrary(lib);
+	}
 
 	olddir = (BPTR)NULL;
 	if (arg->wa_Lock != (BPTR)NULL)
@@ -633,11 +719,8 @@ LONG __ASM__ __SAVE_DS__ wb_parse(
 	if (olddir != (BPTR)NULL)
 		CurrentDir(olddir);
 
-	if (dobj == (struct DiskObject *)NULL) {
-		CloseLibrary(IconBase);
-		IconBase = (struct Library *)NULL;
+	if (dobj == (struct DiskObject *)NULL)
 		return 0;
-	}
 
 	window = FindToolType(dobj->do_ToolTypes, (STRPTR)"WINDOW");
 	if (window != (STRPTR)NULL) {
@@ -650,8 +733,6 @@ LONG __ASM__ __SAVE_DS__ wb_parse(
 	}
 
 	FreeDiskObject(dobj);
-	CloseLibrary(IconBase);
-	IconBase = (struct Library *)NULL;
 	return ok;
 }
 
@@ -669,6 +750,7 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 	__REG__(d4, APTR exitfunc))
 {
 	cc_task_UserData *ud;
+	cc_task_UserData *root;
 	BPTR in_fh;
 	BPTR out_fh;
 	BPTR err_fh;
@@ -679,7 +761,6 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 	cc_FileDesc *fd_out;
 	short stdio_bit;
 	LONG have_io;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL) {
@@ -690,6 +771,7 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 			return 0;
 	}
 
+	root = ud->root;
 	ud->stdin_p = (cc_FILE **)stdin_p;
 	ud->stdout_p = (cc_FILE **)stdout_p;
 	ud->stderr_p = (cc_FILE **)stderr_p;
@@ -704,6 +786,25 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 
 	if (ud->errno_p != (int *)NULL)
 		*ud->errno_p = 0;
+
+	if (root != ud)
+	{
+		/*
+		 * A thread.  The program's arguments and streams exist
+		 * already; hand out the same ones.
+		 */
+		ud->_argc = root->_argc;
+		ud->_argv = root->_argv;
+		ud->_arg_lin = root->_arg_lin;
+		ud->_arg_len = root->_arg_len;
+		if (stdin_p != (APTR)NULL)
+			*((cc_FILE **)stdin_p) = cc_std_stream(ud, CC_STD_IN);
+		if (stdout_p != (APTR)NULL)
+			*((cc_FILE **)stdout_p) = cc_std_stream(ud, CC_STD_OUT);
+		if (stderr_p != (APTR)NULL)
+			*((cc_FILE **)stderr_p) = cc_std_stream(ud, CC_STD_ERR);
+		return 1;
+	}
 
 	have_io = 1;
 	if (wbm != (APTR)NULL) {
@@ -762,9 +863,10 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 	fd_out = (cc_FileDesc *)NULL;
 
 	if (in_fh != (BPTR)NULL) {
-		fp_in = cc_make_std_stream(ud, in_fh, (short)(CC_O_RDONLY | stdio_bit), (cc_FileDesc *)NULL);
+		fp_in = cc_make_std_stream(ud, in_fh, (short)(CC_O_RDONLY | stdio_bit),
+			0L, (cc_FileDesc *)NULL);
 		if (fp_in != (cc_FILE *)NULL) {
-			fd_in = (cc_FileDesc *)fp_in->_unit;
+			fd_in = cc_std_desc(ud, fp_in);
 			if (stdin_p != (APTR)NULL)
 				*((cc_FILE **)stdin_p) = fp_in;
 		}
@@ -772,12 +874,14 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 
 	if (out_fh != (BPTR)NULL) {
 		if (out_fh == in_fh && fd_in != (cc_FileDesc *)NULL) {
-			fp_out = cc_make_std_stream(ud, out_fh, (short)(CC_O_WRONLY | stdio_bit), fd_in);
+			fp_out = cc_make_std_stream(ud, out_fh, (short)(CC_O_WRONLY | stdio_bit),
+				1L, fd_in);
 		} else {
-			fp_out = cc_make_std_stream(ud, out_fh, (short)(CC_O_WRONLY | stdio_bit), (cc_FileDesc *)NULL);
+			fp_out = cc_make_std_stream(ud, out_fh, (short)(CC_O_WRONLY | stdio_bit),
+				1L, (cc_FileDesc *)NULL);
 		}
 		if (fp_out != (cc_FILE *)NULL) {
-			fd_out = (cc_FileDesc *)fp_out->_unit;
+			fd_out = cc_std_desc(ud, fp_out);
 			if (stdout_p != (APTR)NULL)
 				*((cc_FILE **)stdout_p) = fp_out;
 		}
@@ -785,11 +889,14 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 
 	if (err_fh != (BPTR)NULL) {
 		if (err_fh == out_fh && fd_out != (cc_FileDesc *)NULL) {
-			fp_err = cc_make_std_stream(ud, err_fh, (short)(CC_O_WRONLY | stdio_bit), fd_out);
+			fp_err = cc_make_std_stream(ud, err_fh, (short)(CC_O_WRONLY | stdio_bit),
+				2L, fd_out);
 		} else if (err_fh == in_fh && fd_in != (cc_FileDesc *)NULL) {
-			fp_err = cc_make_std_stream(ud, err_fh, (short)(CC_O_WRONLY | stdio_bit), fd_in);
+			fp_err = cc_make_std_stream(ud, err_fh, (short)(CC_O_WRONLY | stdio_bit),
+				2L, fd_in);
 		} else {
-			fp_err = cc_make_std_stream(ud, err_fh, (short)(CC_O_WRONLY | stdio_bit), (cc_FileDesc *)NULL);
+			fp_err = cc_make_std_stream(ud, err_fh, (short)(CC_O_WRONLY | stdio_bit),
+				2L, (cc_FileDesc *)NULL);
 		}
 		if (fp_err != (cc_FILE *)NULL && stderr_p != (APTR)NULL)
 			*((cc_FILE **)stderr_p) = fp_err;
@@ -801,8 +908,8 @@ LONG __ASM__ __SAVE_DS__ SetupSTDIO(
 STRPTR __ASM__ __SAVE_DS__ strerror(
 	__REG__(d0, LONG err))
 {
-	/* Index 0 = "No Error"; 1..11 match CC_E* in cc_internal.h. */
-	static char *msgs[12] = {
+	/* Indexed by the CC_E* values in cc_internal.h. */
+	static char *msgs[] = {
 		"No Error",
 		"File Not Found",
 		"Bad File Handle",
@@ -814,13 +921,30 @@ STRPTR __ASM__ __SAVE_DS__ strerror(
 		"Invalid Access Code",
 		"Result Too Large",
 		"Domain Error",
-		"Interrupted System Call"
+		"Interrupted System Call",
+		"Object In Use",
+		"Resource Temporarily Unavailable",
+		"No Such Thread",
+		"Deadlock Avoided",
+		"Timed Out",
+		"Function Not Implemented",
+		"Operation Not Permitted",
+		"Value Too Large",
+		"Illegal Byte Sequence",
+		"Disk Full",
+		"Not A Directory",
+		"Is A Directory",
+		"Directory Not Empty",
+		"Rename Across Devices",
+		"Disk Write Protected",
+		"Input/Output Error",
+		"Name Too Long",
+		"Too Many Levels Of Links",
+		"No Such Device"
 	};
 	static char unknown[] = "Unknown Error";
 
-	cc_check_break();
-
-	if (err < 0 || err > 11)
+	if (err < 0 || err >= (LONG)(sizeof(msgs) / sizeof(msgs[0])))
 		return (STRPTR)unknown;
 	return (STRPTR)msgs[err];
 }

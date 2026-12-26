@@ -198,13 +198,17 @@ cc_drop_grown:
 	clr.l	cc_newstack(a4)
 	jsr	LVOFreeMem(a6)
 	lea	LinkerDB,a4
-	tst.l	d3
-	bne.s	crt_exit_dos
+*
+* Both ways continue on the shell stack with interrupts on.  dos Exit used
+* to be entered from the 128-byte static stack and still under Disable.
+*
 	move.l	cc_restore_sp(a4),a7
 	move.l	a7,TC_SPREG(a3)
 	move.l	AbsExecBase.W,a6
 	jsr	LVOEnable(a6)
-	bra.s	start_restore
+	tst.l	d3
+	bne	crt_exit_dos
+	bra	start_restore
 
 *
 * exec CloseLibrary is allowed to scratch A4.  Near data (SysBase,

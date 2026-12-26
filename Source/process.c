@@ -110,7 +110,7 @@ static void cc_reap_child(cc_task_UserData *ud, cc_Child *child)
 
 /*
  * Wait until want replies (or any listed child if want is NULL).
- * Stack-local Children from wbexec are matched by message address.
+ * A reaped Child is freed, so want is compared but not read after that.
  */
 static LONG cc_wait_one(cc_task_UserData *ud, cc_Child *want)
 {
@@ -151,15 +151,17 @@ static LONG cc_wait_one(cc_task_UserData *ud, cc_Child *want)
 		if (want == NULL && ud->Children.length == 0L)
 			return 1L;
 
-		sig = Wait((1UL << port->mp_SigBit) | CC_BREAK_MASK);
-		if (sig & CC_BREAK_MASK)
-		{
-			/* Wait cleared the bits; raise hook explicitly. */
-			if (sig & SIGBREAKF_CTRL_C)
-				cc_raise_ctrl_c();
-			else if (ud->abort_func != NULL)
-				(*ud->abort_func)((LONG)(sig & CC_BREAK_MASK));
-		}
+		/*
+		 * Without a hook (ClearSTDIO reaping children) Ctrl-C has
+		 * nowhere to go: do not wake up for it, leave it pending.
+		 */
+		sig = 1UL << port->mp_SigBit;
+		if (ud->abort_func != (cc_ABORT_FUNC)NULL)
+			sig |= CC_BREAK_ABORT;
+		sig = Wait(sig);
+		/* Wait cleared the bit; raise hook explicitly. */
+		if (sig & CC_BREAK_ABORT)
+			cc_raise_ctrl_c();
 	}
 }
 
@@ -268,25 +270,24 @@ LONG __ASM__ __SAVE_DS__ wbexec(
 	__REG__(d1, LONG pri))
 {
 	cc_task_UserData *ud;
-	cc_Child child;
-	LONG ok;
-	cc_check_break();
+	cc_Child *ch;
 
+	cc_check_break();
 	ud = cc_get_ud();
 	if (ud == NULL || name == NULL)
 		return 0L;
 
-	/* Clear so reap sees clean locks/seg on failure paths */
-	child.startup.sm_Segment = NULL;
-	child.arg.wa_Lock = NULL;
-	child.pid = NULL;
-
-	ok = wb_exec(name, name, (STRPTR)"", NULL, (BPTR)-1L,
-		(APTR)cc_get_exeport(ud), stk, pri, (APTR)&child);
-	if (!ok)
+	/*
+	 * The child goes on ud->Children like any other.  A Child on this
+	 * stack frame would be unknown to wait_child(), and if Ctrl-C ended
+	 * the program during the wait, the child would reply into a stack
+	 * that no longer exists.  On the list, ClearSTDIO still reaps it.
+	 */
+	ch = (cc_Child *)wbAexec(name, stk, pri);
+	if (ch == (cc_Child *)NULL)
 		return 0L;
 
-	return wait_child((APTR)&child);
+	return cc_wait_one(ud, ch);
 }
 
 APTR __ASM__ __SAVE_DS__ wbAexec(

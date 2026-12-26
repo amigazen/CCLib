@@ -96,7 +96,6 @@ LONG __ASM__ __SAVE_DS__ time(
 {
 	struct DateStamp ds;
 	LONG secs;
-	cc_check_break();
 
 	DateStamp(&ds);
 	secs = cc_ds_to_secs(&ds);
@@ -110,7 +109,6 @@ LONG __ASM__ __SAVE_DS__ clock(void)
 	cc_task_UserData *ud;
 	struct DateStamp ds;
 	LONG now;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	DateStamp(&ds);
@@ -126,7 +124,6 @@ APTR __ASM__ __SAVE_DS__ gmtime(
 {
 	cc_task_UserData *ud;
 	LONG secs;
-	cc_check_break();
 
 	ud = cc_get_ud();
 	if (ud == NULL)
@@ -148,7 +145,6 @@ APTR __ASM__ __SAVE_DS__ localtime(
 	__REG__(a0, APTR timer))
 {
 	/* Amiga has no timezone database - identical to gmtime */
-	cc_check_break();
 
 	return gmtime(timer);
 }
@@ -162,7 +158,6 @@ STRPTR __ASM__ __SAVE_DS__ asctime(
 	LONG wday;
 	LONG mon;
 	APTR args[7];
-	cc_check_break();
 
 	ud = cc_get_ud();
 	t = (cc_tm *)tm;
@@ -200,7 +195,6 @@ STRPTR __ASM__ __SAVE_DS__ ctime(
 	__REG__(a0, APTR timer))
 {
 	APTR tm;
-	cc_check_break();
 
 	tm = localtime(timer);
 	if (tm == NULL)
@@ -217,7 +211,6 @@ LONG __ASM__ __SAVE_DS__ mktime(
 	LONG year;
 	LONG yday;
 	LONG mon;
-	cc_check_break();
 
 	t = (cc_tm *)tm;
 	if (t == (cc_tm *)NULL)
@@ -279,7 +272,6 @@ DOUBLE __ASM__ __SAVE_DS__ difftime(
 {
 	LONG delta;
 	APTR base;
-	cc_check_break();
 
 	delta = time1 - time0;
 	base = cc_get_mathbase();
@@ -377,7 +369,6 @@ ULONG __ASM__ __SAVE_DS__ strftime(
 	char ch;
 	cc_task_UserData *ud;
 	ULONG loc_len;
-	cc_check_break();
 
 	t = (cc_tm *)tm;
 	if (s == (STRPTR)NULL || format == (STRPTR)NULL
@@ -722,6 +713,18 @@ static LONG sp_match_str(STRPTR *pp, const char **tab, LONG ntab, LONG *out)
 	return 0L;
 }
 
+/*
+ * A name in full or abbreviated.  The full names go first: every one of them
+ * starts with its abbreviation, which would match and leave the rest unread.
+ */
+static LONG sp_match_name(STRPTR *pp, const char **full, const char **abbr,
+	LONG ntab, LONG *out)
+{
+	if (sp_match_str(pp, full, ntab, out))
+		return 1L;
+	return sp_match_str(pp, abbr, ntab, out);
+}
+
 STRPTR __ASM__ __SAVE_DS__ strptime(
 	__REG__(a0, STRPTR s),
 	__REG__(a1, STRPTR format),
@@ -732,7 +735,6 @@ STRPTR __ASM__ __SAVE_DS__ strptime(
 	STRPTR fmt;
 	LONG v;
 	char ch;
-	cc_check_break();
 
 	t = (cc_tm *)tm;
 	if (s == (STRPTR)NULL || format == (STRPTR)NULL || t == (cc_tm *)NULL)
@@ -804,15 +806,13 @@ STRPTR __ASM__ __SAVE_DS__ strptime(
 			break;
 		case 'b':
 		case 'B':
-			if (!sp_match_str(&p, cc_mon_abbr, 12L, &v)
-			    && !sp_match_str(&p, cc_mon_full, 12L, &v))
+			if (!sp_match_name(&p, cc_mon_full, cc_mon_abbr, 12L, &v))
 				return (STRPTR)NULL;
 			t->tm_mon = (short)v;
 			break;
 		case 'a':
 		case 'A':
-			if (!sp_match_str(&p, cc_wday_abbr, 7L, &v)
-			    && !sp_match_str(&p, cc_wday_full, 7L, &v))
+			if (!sp_match_name(&p, cc_wday_full, cc_wday_abbr, 7L, &v))
 				return (STRPTR)NULL;
 			t->tm_wday = (short)v;
 			break;

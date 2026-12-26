@@ -100,16 +100,13 @@ ct_suite_panic_heap(void)
 		ct_restore_panic_hook();
 	}
 
-	/* realloc of forged: panics in malloc_size (and again in free). */
+	/* realloc of forged: reported once, and nothing is allocated. */
 	ct_install_panic_hook();
 	q = realloc((APTR)0x12345678L, 32UL);
 	ct_check_true((STRPTR)"panic_heap", (STRPTR)"realloc_forged_panic",
 		(STRPTR)"realloc(forged,32)",
-		(STRPTR)"realloc of a forged pointer must invoke abort_func",
-		ct_panic_hits >= 1L);
-	/* malloc_size returned 0; realloc may still have allocated a replacement. */
-	if (q != (APTR)NULL)
-		free(q);
+		(STRPTR)"realloc of a forged pointer must panic once and return NULL",
+		q == (APTR)NULL && ct_panic_hits == 1L);
 	ct_restore_panic_hook();
 
 	errno = 0;

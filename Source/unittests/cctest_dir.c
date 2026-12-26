@@ -9,7 +9,39 @@
 #include <exec/types.h>
 #include <proto/cclib.h>
 #include <libraries/cclib.h>
+#include <errno.h>
 #include "cctest_util.h"
+
+static void
+ct_dir_regress(void)
+{
+	APTR dir;
+	char file[40];
+	LONG fd;
+
+	strcpy(file, (STRPTR)"T:cctest_opendir_f");
+	fd = creat(file, 0);
+	if (fd >= 0L)
+		close(fd);
+	errno = 0;
+	dir = opendir(file);
+	ct_check_true((STRPTR)"dir", (STRPTR)"opendir_file",
+		(STRPTR)"opendir(file)",
+		(STRPTR)"opendir of a file must fail with ENOTDIR",
+		dir == (APTR)NULL && errno == ENOTDIR);
+	if (dir != (APTR)NULL)
+		(void)closedir(dir);
+	remove(file);
+
+	errno = 0;
+	dir = opendir((STRPTR)"T:cctest_no_such_dir");
+	ct_check_true((STRPTR)"dir", (STRPTR)"opendir_missing",
+		(STRPTR)"opendir(missing)",
+		(STRPTR)"opendir of a missing name must fail with ENOENT",
+		dir == (APTR)NULL && errno == ENOENT);
+	if (dir != (APTR)NULL)
+		(void)closedir(dir);
+}
 
 void
 ct_suite_dir(void)
@@ -141,4 +173,6 @@ ct_suite_dir(void)
 				0, rc);
 		}
 	}
+
+	ct_dir_regress();
 }

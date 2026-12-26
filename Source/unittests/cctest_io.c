@@ -9,6 +9,7 @@
 #include <exec/types.h>
 #include <proto/cclib.h>
 #include <libraries/cclib.h>
+#include <errno.h>
 #include <stat.h>
 #include "cctest_util.h"
 
@@ -19,6 +20,104 @@
 #define CT_O_CREAT   (1<<8)
 #define CT_O_TRUNC   (1<<9)
 #define CT_O_APPEND  (1<<11)
+
+/* open() must not create without O_CREAT, stat mode, fd reuse, errno. */
+static void
+ct_io_regress(void)
+{
+	struct stat sb;
+	char path[40];
+	char dir[40];
+	LONG fd;
+	LONG fd2;
+	LONG n;
+
+	strcpy(path, (STRPTR)"T:cctest_io_r");
+	strcpy(dir, (STRPTR)"T:cctest_io_d");
+	remove(path);
+	(void)rmdir(dir);
+
+	errno = 0;
+	fd = open(path, (ULONG)CT_O_RDWR, 0);
+	ct_check_long((STRPTR)"io", (STRPTR)"open_rdwr_missing",
+		(STRPTR)"open(missing, O_RDWR)",
+		(STRPTR)"O_RDWR without O_CREAT must fail on a missing file",
+		-1L, fd);
+	ct_check_long((STRPTR)"io", (STRPTR)"open_rdwr_missing_errno",
+		(STRPTR)"errno after open(missing, O_RDWR)",
+		(STRPTR)"a missing file must give ENOENT",
+		(LONG)ENOENT, errno);
+	ct_check_long((STRPTR)"io", (STRPTR)"open_rdwr_not_created",
+		(STRPTR)"access after open(missing, O_RDWR)",
+		(STRPTR)"the failed open must not have created the file",
+		-1L, access(path, 0));
+
+	fd = creat(path, 0);
+	if (fd >= 0L)
+	{
+		(void)write(fd, (APTR)"abc", 3L);
+		ct_check_true((STRPTR)"io", (STRPTR)"fd_small",
+			(STRPTR)"creat()",
+			(STRPTR)"descriptors must be positive and distinct from 0..2",
+			fd > 2L);
+		memset((APTR)&sb, 0, (LONG)sizeof(sb));
+		n = fstat(fd, &sb);
+		ct_check_true((STRPTR)"io", (STRPTR)"fstat_is_file",
+			(STRPTR)"fstat(file).st_mode",
+			(STRPTR)"a file must be S_IFREG, not S_IFDIR",
+			n == 0L && (sb.st_mode & S_IFMT) == S_IFREG);
+		close(fd);
+
+		/* The slot is reused at once; the number must not be. */
+		fd2 = open(path, (ULONG)CT_O_RDONLY, 0);
+		ct_check_true((STRPTR)"io", (STRPTR)"fd_not_reused",
+			(STRPTR)"open() after close()",
+			(STRPTR)"a new descriptor must differ from the one just closed",
+			fd2 >= 0L && fd2 != fd);
+		if (fd2 >= 0L)
+			close(fd2);
+	}
+
+	memset((APTR)&sb, 0, (LONG)sizeof(sb));
+	n = stat_(path, (APTR)&sb);
+	ct_check_true((STRPTR)"io", (STRPTR)"stat_is_file",
+		(STRPTR)"stat_(file).st_mode",
+		(STRPTR)"a file must be S_IFREG, not S_IFDIR",
+		n == 0L && (sb.st_mode & S_IFMT) == S_IFREG);
+
+	errno = 0;
+	n = rmdir(path);
+	ct_check_true((STRPTR)"io", (STRPTR)"rmdir_file",
+		(STRPTR)"rmdir(file)",
+		(STRPTR)"rmdir of a file must fail with ENOTDIR",
+		n == -1L && errno == ENOTDIR);
+
+	n = mkdir(dir, 0755L);
+	if (n == 0L)
+	{
+		memset((APTR)&sb, 0, (LONG)sizeof(sb));
+		n = stat_(dir, (APTR)&sb);
+		ct_check_true((STRPTR)"io", (STRPTR)"stat_is_dir",
+			(STRPTR)"stat_(directory).st_mode",
+			(STRPTR)"a directory must be S_IFDIR, not S_IFREG",
+			n == 0L && (sb.st_mode & S_IFMT) == S_IFDIR);
+		errno = 0;
+		n = mkdir(dir, 0755L);
+		ct_check_true((STRPTR)"io", (STRPTR)"mkdir_exists",
+			(STRPTR)"mkdir(existing directory)",
+			(STRPTR)"mkdir of an existing name must fail with EEXIST",
+			n == -1L && errno == EEXIST);
+		(void)rmdir(dir);
+	}
+
+	remove(path);
+	errno = 0;
+	n = remove(path);
+	ct_check_true((STRPTR)"io", (STRPTR)"remove_missing",
+		(STRPTR)"remove(missing)",
+		(STRPTR)"remove of a missing file must fail with ENOENT",
+		n == -1L && errno == ENOENT);
+}
 
 void
 ct_suite_io(void)
@@ -392,4 +491,6 @@ ct_suite_io(void)
 		close(fd2);
 		remove(path1);
 	}
+
+	ct_io_regress();
 }
