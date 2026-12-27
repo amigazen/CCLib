@@ -336,11 +336,11 @@ cclib.library/--background--                      cclib.library/--background--
 	See SetAbortFunc.
 
     FLOATING POINT 
-	Library FP uses mathieeedoubbas.library (64-bit IEEE) through the
-	session mathbase.  CRT opens it when _math != 0 and passes the
-	base to SetupSTDIO.  difftime and printf %e/%f/%g call IEEEDP*
-	through that base - never SAS/C softfloat - and give 0 without
-	it.  atof, strtod and scanf need no mathbase.  Apps that use float must compile/link
+	DOUBLEs are 64-bit IEEE.  The session mathbase is the base of
+	mathieeedoubbas.library.  CRT opens it when _math != 0 and passes the
+	base to SetupSTDIO.  difftime calls IEEEDPFlt through that base
+	and gives 0 without it.  printf, scanf, atof and strtod use integer
+	arithmetic and need no mathbase.  Apps that use float must compile/link
 	IEEE (historic -fi + lcmieee.lib; SAS/C scmieee / mathieee*).
 	Set _math = 0 to skip opening IEEE when the app needs no float.
 
@@ -391,8 +391,8 @@ cclib.library/--notes-sasc--                      cclib.library/--notes-sasc--
 
 	Floating point
 	    CRT: OpenLibrary("mathieeedoubbas.library") when _math != 0;
-	    pass base to SetupSTDIO.  Library: Source/cc_ieee.c IEEEDP*
-	    wrappers using ud->mathbase (printf %e/%f/%g).  No sc.lib
+	    pass base to SetupSTDIO.  Library: Source/cc_ieee.c calls
+	    IEEEDPFlt using ud->mathbase (difftime).  No sc.lib
 	    softfloat in the .library.  SLINK Warning 625 when omitting
 	    scm*.lib on the library link is advisory.
 
@@ -740,7 +740,7 @@ cclib.library/SetupSTDIO                              cclib.library/SetupSTDIO
 	LONG status. One is returned when initialization succeeded (including the case where WB has no WINDOW tooltype and stdio is deliberately absent). Zero is returned if SetSTDIO could not allocate task_UserData.
 
    NOTES
-	Workbench tools without a WINDOW tooltype get argc/argv but no stdin/stdout/stderr FILEs; writing to NULL streams can crash. The printf and scanf families use C varargs via tagcall (A1/A2 = &first stack arg); the v* functions take an explicit APTR array. %e/%f/%g consume a DOUBLE as two consecutive LONGs in that array when mathbase is non-NULL.
+	Workbench tools without a WINDOW tooltype get argc/argv but no stdin/stdout/stderr FILEs; writing to NULL streams can crash. The printf and scanf families use C varargs via tagcall (A1/A2 = &first stack arg); the v* functions take an explicit APTR array. %e/%f/%g consume a DOUBLE as two consecutive LONGs in that array.
 
    SEE ALSO
 	SetSTDIO, GetSTDIO, ClearSTDIO, cli_parse, wb_parse, atof
@@ -2287,7 +2287,20 @@ cclib.library/scanf                                        cclib.library/scanf
 	Registers: a0=format, a1=args
 
    FUNCTION
-	Reads formatted input from the task's stdin stream under control of a format string. At the LVO boundary the call takes a format pointer and an APTR args array in RawDoFmt style; for C varargs #pragma tagcall passes the address of the first stack argument. White space in the format skips any white space in the input. Any other character must match the next input character exactly. Each conversion reads a field and, unless suppressed with '*', stores into the next pointer taken from the args array. Integer conversions %d, %i, %u, %x, %X, %o and %p store a 32-bit LONG by default on the Amiga; prefix %h stores a short, and %l or %ld stores a long. Floating conversions %e, %f and %g store a DOUBLE; the args array holds a pointer to it, as for every conversion, and mathieeedoubbas should be available through SetupSTDIO mathbase.
+	Reads formatted input from the task's stdin stream under control of a format string. At the LVO boundary the call takes a format pointer and an APTR args array in RawDoFmt style; for C varargs #pragma tagcall passes the address of the first stack argument. White space in the format skips any white space in the input. Any other character must match the next input character exactly. Each conversion reads a field and, unless suppressed with '*', stores into the next pointer taken from the args array. Integer conversions %d, %i, %u, %x, %X, %o and %p store a 32-bit LONG by default on the Amiga; prefix %h stores a short, and %l or %ld stores a long. Floating conversions %e, %f and %g store a float, with prefix %l (%lf) a double, as in ANSI C and in the original library; the args array holds a pointer to it, as for every conversion.
+
+	%i takes 0x for hexadecimal and 0 for octal, all others are decimal.
+	%s reads up to the next white space, %[...] the longest run of the
+	characters between the brackets, %[^...] of all others; both add a NUL.
+	A ] that comes first belongs to the set, and a-z is a range. %c reads
+	one character, or as many as the width says, and adds no NUL. All but
+	%c, %[ and %n skip white space first. %n stores the number of
+	characters read so far and does not count as an item.
+
+	A width (%5ld) is the most characters a field may have, with the sign,
+	0x, point and exponent. Give %s and %[ the size of the buffer less one.
+	A field that breaks off, as in "0x" or "1e" without digits after it, is
+	no number and does not match.
 
 	The character that ends a field, or that does not match the format, stays in the stream: the next getchar, gets or scanf reads it. After reading a number from a line, the newline is therefore still there.
 
@@ -2296,7 +2309,7 @@ cclib.library/scanf                                        cclib.library/scanf
 	APTR args - pointer to an array of argument pointers (RawDoFmt layout).
 
    RESULT
-	LONG - number of input items converted and assigned; 0 if the first one does not match. EOF if the input ends before the first assignment, or on an error.
+	LONG - number of input items converted and assigned; 0 if the first one does not match. EOF if the input ends before the first conversion is done, or on an error. A conversion with '*' counts as done but not as an item.
 
    NOTES
 	C callers use scanf(fmt, &a, &b, ...). vscanf takes the array itself.
@@ -2322,13 +2335,22 @@ cclib.library/printf                                      cclib.library/printf
 	arg array (same as vprintf). Ordinary characters are copied. Each '%'
 	conversion pulls the next value from the args array: LONG for %d, %u, %x
 	and friends (32-bit default), two LONG words for %e, %f and %g DOUBLE
-	values, and STRPTR for %s. Floating formats use mathieeedoubbas from the
-	task mathbase set by SetupSTDIO; without mathbase, floating output is
-	limited. Field width, precision, and justification flags follow the usual
-	printf rules. %s of NULL sets EINVAL and prints "(null)" (sentinel, no
-	panic). A string may have any length. One that starts in or runs into
-	memory that does not exist is EINVAL plus panic 20, and the
-	conversion fails; with a precision (%.10s) no more is read than that.
+	values, and STRPTR for %s. All flags (- 0 + space #), width and
+	precision work as in ANSI C, and * takes either from the arguments.
+	int is 32 bits, so %d and %ld are the same; %hd prints the low 16
+	bits. %n stores the number of characters so far in a LONG, %hn in a
+	short.
+
+	%e, %f and %g round to the last digit printed, to the even one if the
+	number lies exactly in the middle; the first 340 digits are exact,
+	any after them are 0. Infinity and NaN print as inf and nan. No
+	mathbase is needed.
+
+	%s of NULL sets EINVAL and prints "(null)" (sentinel, no panic). A
+	string may have any length. One that starts in or runs into memory
+	that does not exist is EINVAL plus panic 20, and the conversion
+	fails; with a precision (%.10s) no more is read than that. The same
+	goes for the address given to %n, except that NULL prints nothing.
 	Prefer vprintf when you already have an APTR arg block.
 
    INPUTS
@@ -2353,7 +2375,7 @@ cclib.library/fscanf                                      cclib.library/fscanf
 	Registers: a0=stream, a1=format, a2=args
 
    FUNCTION
-	Like scanf but reads from the given buffered FILE stream instead of stdin. The LVO receives the stream handle, format string, and an APTR args array in RawDoFmt style. Conversion rules, integer width defaults (%d/%u/%x as 32-bit LONG, %h for short, %ld for long), and DOUBLE handling (%e/%f/%g store through a pointer to DOUBLE) are the same as scanf.
+	Like scanf but reads from the given buffered FILE stream instead of stdin. The LVO receives the stream handle, format string, and an APTR args array in RawDoFmt style. Conversion rules, integer width defaults (%d/%u/%x as 32-bit LONG, %h for short, %ld for long), and floating point (%e/%f/%g store a float, %le/%lf/%lg a double) are the same as scanf.
 
 	The character that ends a field, or that does not match the format, stays in the stream: the next getc, fgets or fscanf reads it. After reading a number from a line, the newline is therefore still there.
 
@@ -2384,7 +2406,7 @@ cclib.library/fprintf                                    cclib.library/fprintf
 	varargs; #pragma tagcall loads A2 with &first stack arg. The LVO body is
 	identical to vfprintf (APTR arg array). Each conversion consumes the next
 	entry: LONG for integers (32-bit by default, %h short, %ld long), two LONG
-	words per DOUBLE for %e/%f/%g (requires SetupSTDIO mathbase), and strings
+	words per DOUBLE for %e/%f/%g, and strings
 	for %s. Returns the number of characters written to the stream buffer
 	(which may be flushed later). Prefer vfprintf for an explicit APTR block.
 
@@ -2411,7 +2433,7 @@ cclib.library/sscanf                                      cclib.library/sscanf
 	Registers: a0=s, a1=format, a2=args
 
    FUNCTION
-	Like scanf but takes input characters from a memory string rather than a stream. The LVO receives the source string, format, and APTR args array. Scanning stops at the string terminator. Integer and floating conversion rules match scanf: 32-bit LONG by default, %h for short, %ld for long, a pointer to DOUBLE for %e/%f/%g.
+	Like scanf but takes input characters from a memory string rather than a stream. The LVO receives the source string, format, and APTR args array. Scanning stops at the string terminator. Integer and floating conversion rules match scanf: 32-bit LONG by default, %h for short, %ld for long, a float for %e/%f/%g, a double for %le/%lf/%lg.
 
    INPUTS
 	STRPTR s - NUL-terminated input string.
@@ -2419,7 +2441,7 @@ cclib.library/sscanf                                      cclib.library/sscanf
 	APTR args - pointer to an array of argument pointers.
 
    RESULT
-	LONG - number of items assigned, 0 if the first one does not match, or EOF if the string ends before the first assignment.
+	LONG - number of items assigned, 0 if the first one does not match, or EOF if the string ends before the first conversion is done.
 
    SEE ALSO
 	scanf, printf, fscanf, fprintf, sprintf
@@ -2520,7 +2542,7 @@ cclib.library/sprintf                                    cclib.library/sprintf
 	terminator. Client code uses C varargs; #pragma tagcall loads A2 with
 	&first stack arg. The LVO body matches vsprintf. Conversions follow printf
 	rules: LONG for integers (32-bit default, %h short, %ld long), two LONG
-	words per DOUBLE for %e/%f/%g using mathieeedoubbas when mathbase is set.
+	words per DOUBLE for %e/%f/%g.
 	The returned count excludes the terminating NUL. %s follows the same
 	NULL / TypeOfMem / missing-NUL validation as printf. Prefer vsprintf when
 	you already have an APTR arg block (for example library-internal callers).

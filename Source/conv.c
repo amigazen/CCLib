@@ -50,18 +50,20 @@ static DOUBLE cc_dp_zero(void)
  * rounded once, to nearest or even.  Doing this with IEEEDPMul/Div went wrong
  * near the limits: 0.001e310 became infinity, 1000e-310 zero and 0e400 NaN.
  *
- * CC_DEC_DIGITS significant digits count.  Of the others only whether one is
+ * CC_DEC_DIGITS (cc_internal.h) significant digits count.  Of the others only whether one is
  * not 0 is used, which matters if the first ones lie just between two doubles.
  *
  * CC_DEC_LIMBS: 40 digits take 9 limbs.  The largest power of 10 to divide by
  * is 365 (see the range check), for which 81 limbs are put below them.
  * Multiplying ends below 10^310, which takes 65.
  */
-#define CC_DEC_DIGITS 40L
 #define CC_DEC_LIMBS 96
 
-/* big = big * m + add, for m up to 10000.  Returns the new length. */
-static LONG cc_big_mul(UWORD *big, LONG n, ULONG m, ULONG add)
+/*
+ * Integers of n 16-bit limbs, the lowest first; fmt.c uses them as well.
+ * big = big * m + add, for m up to 10000.  Returns the new length.
+ */
+LONG cc_big_mul(UWORD *big, LONG n, ULONG m, ULONG add)
 {
 	ULONG t;
 	LONG i;
@@ -78,7 +80,7 @@ static LONG cc_big_mul(UWORD *big, LONG n, ULONG m, ULONG add)
 }
 
 /* big = big / d, for d up to 10000.  Returns the remainder. */
-static ULONG cc_big_div(UWORD *big, LONG *np, ULONG d)
+ULONG cc_big_div(UWORD *big, LONG *np, ULONG d)
 {
 	ULONG t;
 	ULONG q;
@@ -100,8 +102,10 @@ static ULONG cc_big_div(UWORD *big, LONG *np, ULONG d)
  * *end: the first character not used, s if there is no number.
  * *range: 1 if the number is too large (the result is infinity) or so small
  * that it became 0.  Smaller than DBL_MIN is not an error in itself.
+ * odd: do not round, but set the last bit if anything is left out.  Such a
+ * double can be rounded once more, to a float, with the correct result.
  */
-static DOUBLE cc_dec_to_dp(STRPTR s, STRPTR *end, LONG *range)
+static DOUBLE cc_dec_to_dp(STRPTR s, STRPTR *end, LONG *range, LONG odd)
 {
 	UWORD big[CC_DEC_LIMBS];
 	STRPTR p;
@@ -279,7 +283,10 @@ static DOUBLE cc_dec_to_dp(STRPTR s, STRPTR *end, LONG *range)
 			rest = 1L;
 		i--;
 	}
-	if (half && (rest || (lo & 1UL) != 0UL)) {
+	if (odd) {
+		if (half || rest)
+			lo |= 1UL;
+	} else if (half && (rest || (lo & 1UL) != 0UL)) {
 		lo++;
 		if (lo == 0UL)
 			hi++;
@@ -294,6 +301,57 @@ static DOUBLE cc_dec_to_dp(STRPTR s, STRPTR *end, LONG *range)
 	if (hi >= 0x7FF00000UL || (hi | lo) == 0UL)
 		*range = 1L;
 	return cc_dp_words(sign | hi, lo);
+}
+
+/* The bits of a double as those of a float, to nearest or even. */
+static ULONG cc_dp_to_sp(ULONG hi, ULONG lo)
+{
+	ULONG sign;
+	ULONG bits;
+	ULONG half;
+	ULONG rest;
+	LONG expv;
+	LONG shift;
+
+	sign = hi & 0x80000000UL;
+	expv = (LONG)((hi >> 20) & 0x7FFUL) - 1023L;
+	if (expv > 127L)
+		return sign | 0x7F800000UL;
+
+	/* 24 bits stay, 29 go.  Below 2^-126 a float has fewer than 24. */
+	bits = (((hi & 0xFFFFFUL) | 0x100000UL) << 3) | (lo >> 29);
+	half = (lo >> 28) & 1UL;
+	rest = lo & 0x0FFFFFFFUL;
+	if (expv >= -126L)
+		bits += (ULONG)(expv + 126L) << 23;
+	else {
+		shift = -126L - expv;
+		if (shift > 24L)
+			return sign;
+		rest |= half | (bits & ((1UL << (shift - 1L)) - 1UL));
+		half = (bits >> (shift - 1L)) & 1UL;
+		bits >>= shift;
+	}
+	/* A carry goes into the exponent, which is what it should do. */
+	if (half && (rest != 0UL || (bits & 1UL) != 0UL))
+		bits++;
+	return sign | bits;
+}
+
+void cc_dec_store(STRPTR s, APTR dest, LONG single)
+{
+	union {
+		DOUBLE d;
+		ULONG w[2];
+	} u;
+	STRPTR end;
+	LONG range;
+
+	u.d = cc_dec_to_dp(s, &end, &range, single);
+	if (single)
+		*(ULONG *)dest = cc_dp_to_sp(u.w[0], u.w[1]);
+	else
+		*(DOUBLE *)dest = u.d;
 }
 
 LONG __ASM__ __SAVE_DS__ atoi(
@@ -345,7 +403,7 @@ DOUBLE __ASM__ __SAVE_DS__ atof(
 	STRPTR end;
 	LONG range;
 
-	return cc_dec_to_dp(s, &end, &range);
+	return cc_dec_to_dp(s, &end, &range, 0L);
 }
 
 void __ASM__ __SAVE_DS__ ltoa(
@@ -702,7 +760,7 @@ DOUBLE __ASM__ __SAVE_DS__ strtod(
 	DOUBLE v;
 
 	/* HUGE_VAL is infinity in the math.h of the Amiga compilers. */
-	v = cc_dec_to_dp(s, &end, &range);
+	v = cc_dec_to_dp(s, &end, &range, 0L);
 	if (range)
 		cc_set_errno(CC_ERANGE);
 	if (endp != (STRPTR *)NULL)

@@ -617,6 +617,17 @@ LONG cc_str_casecmp(cc_task_UserData *ud, STRPTR s1, STRPTR s2);
 LONG cc_str_ncasecmp(cc_task_UserData *ud, STRPTR s1, STRPTR s2, LONG n);
 LONG cc_strcoll(cc_task_UserData *ud, STRPTR s1, STRPTR s2);
 
+/* conv.c: exact arithmetic for strtod and printf */
+LONG cc_big_mul(UWORD *big, LONG n, ULONG m, ULONG add);
+ULONG cc_big_div(UWORD *big, LONG *np, ULONG d);
+
+/*
+ * Decimal text to a DOUBLE or, if single is set, a float at dest, for scanf.
+ * Only CC_DEC_DIGITS digits count, and whether any after them is not 0.
+ */
+#define CC_DEC_DIGITS 40L
+void cc_dec_store(STRPTR s, APTR dest, LONG single);
+
 /* ctype classification: "C" table or locale.library Is* when LC_CTYPE. */
 LONG cc_isalnum_ch(cc_task_UserData *ud, LONG c);
 LONG cc_isalpha_ch(cc_task_UserData *ud, LONG c);

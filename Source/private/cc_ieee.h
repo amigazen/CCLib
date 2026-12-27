@@ -32,25 +32,7 @@
 APTR cc_get_mathbase(void);
 
 DOUBLE cc_ieeedp_flt(APTR base, LONG v);
-LONG cc_ieeedp_fix(APTR base, DOUBLE v);
-LONG cc_ieeedp_tst(APTR base, DOUBLE v);
-LONG cc_ieeedp_cmp(APTR base, DOUBLE a, DOUBLE b);
-DOUBLE cc_ieeedp_abs(APTR base, DOUBLE v);
-DOUBLE cc_ieeedp_neg(APTR base, DOUBLE v);
-DOUBLE cc_ieeedp_add(APTR base, DOUBLE a, DOUBLE b);
-DOUBLE cc_ieeedp_sub(APTR base, DOUBLE a, DOUBLE b);
-DOUBLE cc_ieeedp_mul(APTR base, DOUBLE a, DOUBLE b);
-DOUBLE cc_ieeedp_div(APTR base, DOUBLE a, DOUBLE b);
-DOUBLE cc_ieeedp_floor(APTR base, DOUBLE v);
 
 DOUBLE cc_ieeedp_zero(void);
-DOUBLE cc_ieeedp_ten(APTR base);
-
-/*
- * Format DOUBLE into buf (at least 64 bytes).  style: 'f','e','g' (or upper).
- * prec: digits after decimal for f/e, significant for g; <0 means default 6.
- * Returns length excluding NUL.
- */
-LONG cc_dtoa_ieee(APTR base, DOUBLE x, STRPTR buf, LONG prec, LONG style);
 
 #endif /* CCLIB_PRIVATE_CC_IEEE_H */
