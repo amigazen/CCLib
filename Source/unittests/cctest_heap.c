@@ -105,6 +105,8 @@ ct_heap_regress(void)
 void
 ct_suite_heap(void)
 {
+	char *str;
+	LONG n;
 	APTR p;
 	APTR q;
 	APTR r;
@@ -373,6 +375,42 @@ ct_suite_heap(void)
 			(STRPTR)"heap_free of static donation must return without panic",
 			1);
 	}
+
+	p = malloc(13);
+	ct_check_ulong((STRPTR)"heap", (STRPTR)"malloc_size_exact",
+		(STRPTR)"malloc_size(malloc(13))",
+		(STRPTR)"malloc_size must be the size asked for: more is not usable",
+		13UL, malloc_size(p));
+	if (p != (APTR)NULL)
+		((UBYTE *)p)[12] = 'z';
+	q = realloc(p, 16);
+	ct_check_true((STRPTR)"heap", (STRPTR)"realloc_in_place",
+		(STRPTR)"realloc(malloc(13), 16)",
+		(STRPTR)"a block with room for it must stay where it is",
+		q != (APTR)NULL && q == p && malloc_size(q) == 16UL
+		&& ((UBYTE *)q)[12] == 'z');
+	r = reallocarray(q, 100UL, 5UL);
+	ct_check_true((STRPTR)"heap", (STRPTR)"reallocarray_grow",
+		(STRPTR)"reallocarray(q, 100, 5)",
+		(STRPTR)"reallocarray must give 500 bytes with the old contents",
+		r != (APTR)NULL && malloc_size(r) == 500UL
+		&& ((UBYTE *)r)[12] == 'z');
+	errno = 0;
+	q = reallocarray(r, 0x10000UL, 0x10001UL);
+	ct_check_true((STRPTR)"heap", (STRPTR)"reallocarray_overflow",
+		(STRPTR)"reallocarray(r, 0x10000, 0x10001)",
+		(STRPTR)"a product that wraps must fail with ENOMEM and keep r",
+		q == (APTR)NULL && errno == ENOMEM && malloc_size(r) == 500UL);
+	free(r);
+
+	str = (char *)NULL;
+	n = asprintf(&str, "%s-%ld", "abc", 42L);
+	ct_check_true((STRPTR)"heap", (STRPTR)"asprintf_basic",
+		(STRPTR)"asprintf(&str, \"%s-%ld\", \"abc\", 42)",
+		(STRPTR)"asprintf must return 6 and a new block of 7 bytes",
+		n == 6L && str != (char *)NULL && strcmp(str, "abc-42") == 0
+		&& malloc_size((APTR)str) == 7UL);
+	free((APTR)str);
 
 	p = calloc(0xFFFFFFFFUL, 2UL);
 	ct_check_ptr_null((STRPTR)"heap", (STRPTR)"calloc_overflow",

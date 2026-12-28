@@ -2394,5 +2394,35 @@
 	r;   \
 })
 
+/* Memory (array with overflow check, formatted text in a new block) */
+#define reallocarray(ptr, nelem, elsize)    \
+({  \
+	register void *b __asm("a6") = CCLibBase;  \
+	register void *p0 __asm("a0") = (ptr);   \
+	register size_t p1 __asm("d0") = (nelem);   \
+	register size_t p2 __asm("d1") = (elsize);   \
+	register APTR r __asm("d0");   \
+	__asm volatile ("jsr a6@(-1452:W);" : "+r"(b), "=r"(r) : "r"(p0), "r"(p1), "r"(p2) : "d0", "d1", "a0", "a1", "fp0", "fp1", "cc", "memory");    \
+	r;   \
+})
+
+#define vasprintf(strp, format, args)    \
+({  \
+	register void *b __asm("a6") = CCLibBase;  \
+	register char **p0 __asm("a0") = (strp);   \
+	register CONST char *p1 __asm("a1") = (format);   \
+	register va_list p2 __asm("a2") = (args);   \
+	register APTR r __asm("d0");   \
+	__asm volatile ("jsr a6@(-1458:W);" : "+r"(b), "=r"(r) : "r"(p0), "r"(p1), "r"(p2) : "d0", "d1", "a0", "a1", "fp0", "fp1", "cc", "memory");    \
+	r;   \
+})
+
+#ifndef NO_INLINE_STDARG
+#define asprintf(strp, format, vargs...)    \
+({  \
+	ULONG _argarray[] = {vargs};   \
+	vasprintf((strp), (format), (va_list)_argarray);   \
+})
+#endif
 
 #endif /* INLINE_CCLIB_H */

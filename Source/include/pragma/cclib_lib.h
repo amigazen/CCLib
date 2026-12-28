@@ -377,5 +377,12 @@
 #pragma amicall(CCLibBase, 0x588, towlower(d0))
 #pragma amicall(CCLibBase, 0x58E, towupper(d0))
 
+/* Memory (array with overflow check, formatted text in a new block) */
+#pragma amicall(CCLibBase, 0x5AC, reallocarray(a0,d0,d1))
+#pragma amicall(CCLibBase, 0x5B2, vasprintf(a0,a1,a2))
+#if defined(__STORM__)
+#pragma tagcall(CCLibBase, 0x5B2, asprintf(a0,a1,a2))
+#endif /* __STORM__ */
+
 
 #endif /* PRAGMA_CCLIB_LIB_H */

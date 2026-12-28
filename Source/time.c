@@ -133,7 +133,7 @@ APTR __ASM__ __SAVE_DS__ gmtime(
 		cc_set_errno(CC_EINVAL);
 		return (APTR)NULL;
 	}
-	if (!cc_buf_mapped(timer, sizeof(LONG)))
+	if (!cc_buf_mapped((STRPTR)"gmtime", timer, sizeof(LONG)))
 		return (APTR)NULL;
 
 	secs = *(LONG *)timer;
@@ -168,7 +168,7 @@ STRPTR __ASM__ __SAVE_DS__ asctime(
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (!cc_buf_mapped((APTR)t, sizeof(cc_tm)))
+	if (!cc_buf_mapped((STRPTR)"asctime", (APTR)t, sizeof(cc_tm)))
 		return (STRPTR)NULL;
 
 	wday = t->tm_wday;
@@ -218,7 +218,7 @@ LONG __ASM__ __SAVE_DS__ mktime(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
-	if (!cc_buf_mapped((APTR)t, sizeof(cc_tm)))
+	if (!cc_buf_mapped((STRPTR)"mktime", (APTR)t, sizeof(cc_tm)))
 		return -1L;
 
 	year = (LONG)t->tm_year + 1900L;
@@ -377,8 +377,8 @@ ULONG __ASM__ __SAVE_DS__ strftime(
 		cc_set_errno(CC_EINVAL);
 		return 0UL;
 	}
-	if (!cc_buf_mapped((APTR)s, maxsize) || !cc_str_mapped(format)
-	    || !cc_buf_mapped((APTR)t, sizeof(cc_tm)))
+	if (!cc_buf_mapped((STRPTR)"strftime", (APTR)s, maxsize) || !cc_str_arg((STRPTR)"strftime", format)
+	    || !cc_buf_mapped((STRPTR)"strftime", (APTR)t, sizeof(cc_tm)))
 		return 0UL;
 
 	/*

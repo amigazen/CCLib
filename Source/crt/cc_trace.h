@@ -17,6 +17,8 @@
  */
 void cc_trace_init(void);
 void __saveds cc_trace_dump(void);
+/* Session hook: one line with function, file and line of an address. */
+void __stdargs __saveds cc_trace_addr(APTR pc);
 void cc_trace_clear(void);
 void cc_trace_omit(APTR fn);
 

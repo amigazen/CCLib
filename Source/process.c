@@ -347,7 +347,8 @@ LONG __ASM__ __SAVE_DS__ wait_child(
 	if (TypeOfMem(child) == 0UL || !cc_child_on_list(ud, (cc_Child *)child))
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
+		cc_panic((STRPTR)"wait_child", child,
+			(STRPTR)"not a child of this program");
 		return 0L;
 	}
 
@@ -390,7 +391,8 @@ LONG __ASM__ __SAVE_DS__ signal_child(
 		if (TypeOfMem((APTR)ch) == 0UL || !cc_child_on_list(ud, ch))
 		{
 			cc_set_errno(CC_EINVAL);
-			cc_panic(20L);
+			cc_panic((STRPTR)"signal_child", child,
+				(STRPTR)"not a child of this program");
 			return 0L;
 		}
 		if (ch->pid == (struct Process *)NULL)
@@ -417,7 +419,8 @@ LONG __ASM__ __SAVE_DS__ kill(
 	if (TypeOfMem((APTR)ch) == 0UL || !cc_child_on_list(ud, ch))
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
+		cc_panic((STRPTR)"kill", child,
+			(STRPTR)"not a child of this program");
 		return 0L;
 	}
 

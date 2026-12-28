@@ -394,6 +394,11 @@ int iswascii(wint_t c);
 wint_t towlower(wint_t c);
 wint_t towupper(wint_t c);
 
+/* Memory (array with overflow check, formatted text in a new block)*/
+void *reallocarray(void *ptr, size_t nelem, size_t elsize);
+int vasprintf(char **strp, CONST char *format, va_list args);
+int asprintf(char **strp, CONST char *format, ...);
+
 
 #ifdef __cplusplus
 }

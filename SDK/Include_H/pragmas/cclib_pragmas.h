@@ -379,5 +379,12 @@
 #pragma libcall CCLibBase towlower 588 001
 #pragma libcall CCLibBase towupper 58E 001
 
+/* Memory (array with overflow check, formatted text in a new block) */
+#pragma libcall CCLibBase reallocarray 5AC 10803
+#pragma libcall CCLibBase vasprintf 5B2 A9803
+#if defined(__SASC_60)
+#pragma tagcall CCLibBase asprintf 5B2 A9803
+#endif /* __SASC_60 */
+
 
 #endif /* PRAGMAS_CCLIB_PRAGMAS_H */

@@ -92,6 +92,8 @@ void ct_suite_break(void);
 
 /* Suite entry points - CCPanic (validation / abort_func) */
 void ct_suite_panic_heap(void);
+void ct_suite_panic_guard(void);
+void ct_suite_panic_damage(void);
 void ct_suite_panic_stdio(void);
 void ct_suite_panic_io(void);
 void ct_suite_panic_dir(void);

@@ -197,6 +197,17 @@ typedef struct
  */
 #define CC_QUARANTINE 64L
 
+/*
+ * Freed heap blocks are held back in the same way: filled with a pattern,
+ * and only given to the pool again when this many are waiting or they take
+ * more than tab->hold_max bytes.  Until then their address cannot belong to
+ * another block, so a second free() is noticed, and so is a write.
+ */
+#define CC_HOLD_BLOCKS 128L
+#define CC_HOLD_MIN    4096UL
+#define CC_HOLD_MAX    65536UL
+#define CC_HOLD_FILL   0xDEADBEEFUL
+
 /* Memory class tags (documentation / future grant-ready seams). */
 #define CC_MEM_PRIVATE_HEAP   1
 #define CC_MEM_STDIO_BUF      2
@@ -249,19 +260,59 @@ typedef struct
 	UWORD *pins; /* NULL, or a counter that must be 0 before FreeMem */
 } cc_QuarEnt;
 
-/* Program-wide tables, owned by the root session. */
+/*
+ * Header of every heap block; the caller's bytes follow, then the guard.
+ * n and size are the public MemBlk.
+ *
+ * tag is the header's own address combined with CC_BLK_LIVE or CC_BLK_FREED
+ * and the number of the heap.  Every session gets another number, so what
+ * an earlier program left in memory is never taken for a block of this one.
+ *
+ * The guard starts at the byte behind the last one asked for and has at
+ * least CC_GUARD_MIN bytes.  A string one character too long changes it.
+ */
+#define CC_BLK_LIVE   0xB10C0000UL
+#define CC_BLK_FREED  0xF9EE0000UL
+#define CC_BLK_ID     0x0000FFFFUL
+#define CC_GUARD_MIN  4UL
+#define CC_GUARD_MAX  16UL /* more is not looked at (realloc leaves a gap) */
+#define CC_GUARD_BYTE 0xBD
+
+typedef struct
+{
+	cc_node n;
+	LONG size;    /* bytes taken from the pool */
+	ULONG user;   /* bytes the program asked for */
+	APTR caller;  /* return address of the malloc() call, or NULL */
+	ULONG tag;
+} cc_MemBlk;
+
+/* caller of a block the library allocated for itself (argv) */
+#define CC_BLK_OWN ((APTR)-1L)
+
+typedef struct
+{
+	cc_MemBlk *blk;
+	ULONG size;
+} cc_HoldEnt;
+
+/* Program-wide tables, owned by the root session.  Library use only. */
 typedef struct
 {
 	cc_FdSlot slot[CC_MAX_OPEN_FILES];
 	cc_QuarEnt quar[CC_QUARANTINE];
 	LONG qnext;
+	cc_HoldEnt hold[CC_HOLD_BLOCKS]; /* a ring */
+	LONG hold_first;                 /* the oldest */
+	LONG hold_count;
+	ULONG hold_bytes;
+	ULONG hold_max;
+	ULONG heap_id;                   /* CC_BLK_ID bits only */
+	/* The CCLIB variable, read by SetSTDIO. */
+	LONG debug_leaks;
+	LONG fail_malloc;                /* counts down, 0: off */
+	LONG fail_open;
 } cc_SessTab;
-
-typedef struct
-{
-	cc_node n;
-	LONG size;
-} cc_MemBlk;
 
 typedef struct
 {
@@ -384,7 +435,25 @@ typedef struct cc_ud
 	cc_SessTab *tab;
 	UWORD sweep;
 	UWORD root_pad;
+
+	/*
+	 * Newer than the first programs with this CRT.  A program may meet an
+	 * older library, whose session block ends above; the CRT must find
+	 * CC_UD_EXT here before it writes to any of these.
+	 */
+	ULONG ext;
+	/* CRT: print "function in file line n" for a code address. */
+	void __stdargs (*trace_addr)(APTR);
+	/* This task is in cc_panic().  Two tasks may panic at once. */
+	short in_panic;
+	short ext_pad;
+	/* CC_STK_MARKS longwords at the end of the stack, or NULL. */
+	ULONG *stk_mark;
 } cc_task_UserData;
+
+#define CC_UD_EXT    0x43435832UL /* 'CCX2' */
+#define CC_STK_MARK  0x43435354UL /* 'CCST' */
+#define CC_STK_MARKS 4L
 
 /* div()/ldiv() result (ISO C layout; filled via LVO result pointer). */
 typedef struct
@@ -501,20 +570,39 @@ void cc_check_break(void);
 void cc_raise_ctrl_c(void);
 
 /*
- * Panic: invalid capability / programming error.  Writes a console
- * message, sets IoErr (Shell Result2 / WHY), then:
- *   CC_PANIC_ABORT (default): ud->abort_func if armed, else ClearSTDIO+Exit
+ * Panic: programming error found in function fn (NULL: not known) with the
+ * address p (NULL: none).  Writes "panic in fn(): why (address)" and the
+ * backtrace, sets IoErr (Shell Result2 / WHY), then:
+ *   CC_PANIC_ABORT (default): ud->abort_func(20) if armed, else
+ *   ClearSTDIO+Exit(20)
  *   CC_PANIC_HOOK: abort_func if armed; never Exit from the library
- * Forged-handle detection runs either way.  If the hook returns, the
- * caller must still fail the LVO (errno already set).
+ * A program without a visible console (Workbench) gets a requester.
+ * If the hook returns, the caller must still fail the LVO (errno is set
+ * before the call).
  *
  * Primary RC is the Exit() code from abort_func/CRT - never SetVar("RC")
  * or SetVar("Result2") from a still-running RunCommand (CLI deadlock).
- *
- * The library-global panic latch is cleared before abort_func/Exit so a
- * shared cclib.library image is not left poisoned for the next client.
  */
-void cc_panic(LONG code);
+#define CC_PANIC_CODE 20L
+void cc_panic(STRPTR fn, APTR p, STRPTR why);
+/* need bytes at p, where the heap block has only room. */
+void cc_panic_room(STRPTR fn, APTR p, ULONG need, ULONG room);
+
+/* Text to Output(), past stdio.  Nothing happens without a console. */
+void cc_say(STRPTR text);
+void cc_say_num(ULONG v);
+void cc_say_hex(ULONG v);
+
+/*
+ * Panic if the task has used its stack to the end at any time before.  The
+ * last longwords of the stack carry a mark; nothing but an overflow (or
+ * filling it completely) changes them.  Not under a lock.
+ */
+void cc_stack_check(cc_task_UserData *ud);
+void cc_stack_mark(cc_task_UserData *ud, struct Task *task);
+
+/* Opened by the first panic that needs a requester; closed at expunge. */
+void cc_util_close_libs(void);
 
 /*
  * True if n is linked on list.  Constant time: a linked node is the one its
@@ -535,19 +623,19 @@ LONG cc_fd_bind(cc_task_UserData *root, cc_FileDesc *desc, LONG want);
 /*
  * Resolve and pin a descriptor for one I/O call.  -1, and 0..2 when not
  * open, are EBADF.  Anything else that does not match is a stale or invented
- * descriptor: EBADF plus panic, or ud->late_panic when quiet.
+ * descriptor: EBADF plus panic in fn, or ud->late_panic if fn is NULL.
  */
-cc_FileDesc *cc_fd_enter(cc_task_UserData *ud, LONG fd, LONG quiet);
+cc_FileDesc *cc_fd_enter(cc_task_UserData *ud, LONG fd, STRPTR fn);
 void cc_fd_leave(cc_task_UserData *ud, cc_FileDesc *desc);
 
 /* Bodies of open/close/read/write/lseek/isatty without the break poll. */
 LONG cc_open_fd(cc_task_UserData *ud, STRPTR name, ULONG flags, LONG want);
-LONG cc_close_fd(cc_task_UserData *ud, LONG fd, LONG quiet);
-LONG cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet);
-LONG cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet);
+LONG cc_close_fd(cc_task_UserData *ud, LONG fd, STRPTR fn);
+LONG cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, STRPTR fn);
+LONG cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, STRPTR fn);
 LONG cc_seek_fd(cc_task_UserData *ud, LONG fd, LONG offset, ULONG whence,
-	LONG quiet);
-LONG cc_isatty_fd(cc_task_UserData *ud, LONG fd, LONG quiet);
+	STRPTR fn);
+LONG cc_isatty_fd(cc_task_UserData *ud, LONG fd, STRPTR fn);
 
 /* Undo chdir() when the session ends. */
 void cc_restore_cwd(cc_task_UserData *ud);
@@ -558,7 +646,7 @@ void cc_restore_cwd(cc_task_UserData *ud);
  * Resolve a FILE* and lock it.  NULL -> EINVAL.  Forged or closed -> EBADF
  * and panic.  cc_file_leave() runs any panic deferred while it was locked.
  */
-cc_FILE *cc_file_enter(cc_task_UserData *ud, APTR stream);
+cc_FILE *cc_file_enter(STRPTR fn, cc_task_UserData *ud, APTR stream);
 void cc_file_leave(cc_task_UserData *ud, cc_FILE *fp);
 /* Session lock held.  Unopened stream linked on StreamFiles, or NULL. */
 cc_FILE *cc_file_new(cc_task_UserData *root);
@@ -580,15 +668,110 @@ void cc_close_all(cc_task_UserData *ud);
 cc_FILE *cc_std_stream(cc_task_UserData *ud, LONG which);
 
 /* DIR* -> block if on open_dirs, else EBADF (and panic unless NULL). */
-cc_DIR *cc_dir_from_list(cc_task_UserData *ud, APTR dirp);
+cc_DIR *cc_dir_from_list(STRPTR fn, cc_task_UserData *ud, APTR dirp);
 
-/* malloc() pointer -> its MemBlk, or NULL.  Session lock held. */
-cc_MemBlk *cc_blk_from_malloc_ptr(cc_task_UserData *ud, APTR ptr);
+/* ---- heap ----------------------------------------------------------- */
+
+/* Pool and tables of a new root session; 0 if there is no memory. */
+LONG cc_heap_open(cc_task_UserData *root);
+/*
+ * Give the whole heap back.  The blocks are not visited: a program that
+ * wrote past one of them has damaged the next one's header, and the pool
+ * needs none of them to free its memory.
+ */
+void cc_heap_close(cc_task_UserData *root);
+/* CCLIB=leaks: what was never freed, and what was damaged. */
+void cc_heap_report(cc_task_UserData *root);
+
+/* A block of user bytes, or NULL.  caller: see cc_MemBlk. */
+APTR cc_heap_get(cc_task_UserData *ud, ULONG user, APTR caller);
+/* free() with the name of the function for the panic text. */
+void cc_heap_free(STRPTR fn, cc_task_UserData *ud, APTR ptr);
+/*
+ * Vectors in cc_heap_lvo.asm, for FuncTab only.  __ASM__ gives them the
+ * link name with a leading '_', which is what asm -u makes.  A plain
+ * declaration under parm=r would ask for '@' instead.
+ */
+void __ASM__ cc_lvo_malloc(void);
+void __ASM__ cc_lvo_calloc(void);
+void __ASM__ cc_lvo_realloc(void);
+void __ASM__ cc_lvo_reallocarray(void);
+void __ASM__ cc_lvo_heap_alloc(void);
+void __ASM__ cc_lvo_strdup(void);
+void __ASM__ cc_lvo_strndup(void);
+void __ASM__ cc_lvo_vasprintf(void);
 
 /*
- * C string / buffer validation.  NULL is a sentinel: the LVO sets EINVAL and
- * does not call these.  Running into an address where no memory answers is a
- * programming error: EINVAL + panic, result 0.  Length is not limited.
+ * The allocating functions as called by the program: cc_heap_lvo.asm adds
+ * the return address.  strdup and strndup are in string.c.
+ */
+APTR __ASM__ __SAVE_DS__ cc_malloc_from(
+	__REG__(d0, ULONG size),
+	__REG__(a1, APTR caller));
+APTR __ASM__ __SAVE_DS__ cc_calloc_from(
+	__REG__(d0, ULONG nelem),
+	__REG__(d1, ULONG elsize),
+	__REG__(a1, APTR caller));
+APTR __ASM__ __SAVE_DS__ cc_realloc_from(
+	__REG__(a0, APTR ptr),
+	__REG__(d0, ULONG size),
+	__REG__(a1, APTR caller));
+APTR __ASM__ __SAVE_DS__ cc_reallocarray_from(
+	__REG__(a0, APTR ptr),
+	__REG__(d0, ULONG nelem),
+	__REG__(d1, ULONG elsize),
+	__REG__(a1, APTR caller));
+APTR __ASM__ __SAVE_DS__ cc_heap_alloc_from(
+	__REG__(d0, ULONG size),
+	__REG__(a1, APTR caller));
+STRPTR __ASM__ __SAVE_DS__ cc_strdup_from(
+	__REG__(a0, STRPTR s),
+	__REG__(a1, APTR caller));
+STRPTR __ASM__ __SAVE_DS__ cc_strndup_from(
+	__REG__(a0, STRPTR s),
+	__REG__(d0, LONG n),
+	__REG__(a1, APTR caller));
+
+LONG __ASM__ __SAVE_DS__ cc_vasprintf_from(
+	__REG__(a0, STRPTR *sp),
+	__REG__(a1, STRPTR format),
+	__REG__(a2, APTR args),
+	__REG__(d0, APTR caller));
+
+/* Results of cc_blk_check(). */
+#define CC_BLK_OK      0L
+#define CC_BLK_STALE   1L /* freed, still held back */
+#define CC_BLK_UNKNOWN 2L /* not from malloc(), or freed long ago */
+#define CC_BLK_DAMAGED 3L /* header or neighbours overwritten */
+#define CC_BLK_OVERRUN 4L /* guard overwritten */
+
+/* Write tag and guard for size and user as they are.  Lock held. */
+void cc_blk_seal(cc_task_UserData *root, cc_MemBlk *blk);
+/*
+ * Examine a pointer that should come from malloc().  *out is its header if
+ * the result is CC_BLK_OK.  Constant time, never follows a link it has not
+ * checked.  Session lock held.
+ */
+LONG cc_blk_check(cc_task_UserData *root, APTR ptr, cc_MemBlk **out);
+/* errno and panic for a result other than CC_BLK_OK.  No lock held. */
+void cc_blk_report(STRPTR fn, APTR ptr, LONG state);
+
+/*
+ * Bytes at p if p is the start of a heap block of this program.  Pointers
+ * into the middle of a block, to the stack or to static data are not known:
+ * CC_ROOM_ANY.  A freed block that is still held back: CC_ROOM_FREED.
+ */
+#define CC_ROOM_ANY   0xFFFFFFFFUL
+#define CC_ROOM_FREED 0xFFFFFFFEUL
+ULONG cc_block_room(APTR p);
+
+/* ---- arguments ------------------------------------------------------ */
+
+/*
+ * C string / buffer validation.  fn is the name of the public function, for
+ * the panic text.  NULL is a sentinel: errno EINVAL, no panic.  Running into
+ * an address where no memory answers, leaving a heap block or using a freed
+ * one is a programming error: EINVAL + panic, and the function fails.
  *
  * cc_addr_readable also accepts Kickstart ROM and expansion board space
  * (graphics card memory), which TypeOfMem() does not know about.
@@ -596,14 +779,30 @@ cc_MemBlk *cc_blk_from_malloc_ptr(cc_task_UserData *ud, APTR ptr);
 LONG cc_addr_readable(APTR p);
 /* Length of s, at most max; -1 if it runs into unmapped memory.  Silent. */
 LONG cc_str_measure(STRPTR s, ULONG max);
-LONG cc_str_mapped(STRPTR s);
-LONG cc_str_arg(STRPTR s);
-/* As cc_str_arg, for functions that read at most n bytes of s. */
-LONG cc_strn_arg(STRPTR s, ULONG n);
+/*
+ * As cc_str_measure, but knows about heap blocks.  -1: *why is the reason.
+ * CC_STR_ALL: the terminator must lie inside the block.  With any other max
+ * a function may stop before it, so only a freed block is refused.  Silent,
+ * for use under a stream lock.
+ */
+#define CC_STR_ALL 0x7FFFFFFFUL
+LONG cc_str_probe(STRPTR s, ULONG max, STRPTR *why);
+/*
+ * strlen() of an argument, or -1 when it was refused.  Whoever needs the
+ * length should use this one and not measure again.
+ */
+LONG cc_str_len(STRPTR fn, STRPTR s);
+/* True if s is a string. */
+LONG cc_str_arg(STRPTR fn, STRPTR s);
+/* As cc_str_len and cc_str_arg, for functions that read at most n bytes. */
+LONG cc_strn_len(STRPTR fn, STRPTR s, ULONG n);
+LONG cc_strn_arg(STRPTR fn, STRPTR s, ULONG n);
 /* First and last byte readable; silent, for use under a stream lock. */
 LONG cc_buf_ok(APTR p, ULONG n);
-LONG cc_buf_mapped(APTR p, ULONG n);
-LONG cc_buf_arg(APTR p, ULONG n);
+/* p has n bytes, as far as can be known.  p is not NULL. */
+LONG cc_buf_mapped(STRPTR fn, APTR p, ULONG n);
+/* The same, NULL sets EINVAL; n 0 is always right. */
+LONG cc_buf_arg(STRPTR fn, APTR p, ULONG n);
 
 /*
  * Locale / character helpers (Wave 0).  Today behave as "C" + utility;

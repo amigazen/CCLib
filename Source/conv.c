@@ -406,75 +406,67 @@ DOUBLE __ASM__ __SAVE_DS__ atof(
 	return cc_dec_to_dp(s, &end, &range, 0L);
 }
 
-void __ASM__ __SAVE_DS__ ltoa(
-	__REG__(d0, LONG n),
-	__REG__(a0, STRPTR s))
+/* n in decimal at s, at most 12 bytes.  Returns the length. */
+static LONG cc_ltoa(LONG n, STRPTR s)
 {
 	char tmp[12];
+	ULONG v;
 	LONG i;
 	LONG j;
-	LONG v;
-	LONG neg;
 
-	if (s == (STRPTR)NULL)
-		return;
-
-	if (n == 0) {
-		s[0] = '0';
-		s[1] = '\0';
-		return;
-	}
-
-	neg = 0;
-	v = n;
-	if (v < 0) {
-		neg = 1;
-		if (v == (LONG)0x80000000) {
-			s[0] = '-';
-			s[1] = '2';
-			s[2] = '1';
-			s[3] = '4';
-			s[4] = '7';
-			s[5] = '4';
-			s[6] = '8';
-			s[7] = '3';
-			s[8] = '6';
-			s[9] = '4';
-			s[10] = '8';
-			s[11] = '\0';
-			return;
-		}
-		v = -v;
-	}
-
-	i = 0;
-	while (v > 0) {
-		tmp[i] = (char)('0' + (v % 10));
-		i++;
-		v = v / 10;
-	}
-
-	j = 0;
-	if (neg) {
+	/* Unsigned, because the most negative number has no counterpart. */
+	v = (ULONG)n;
+	j = 0L;
+	if (n < 0L)
+	{
+		v = 0UL - v;
 		s[j] = '-';
 		j++;
 	}
-	while (i > 0) {
+	i = 0L;
+	do
+	{
+		tmp[i] = (char)('0' + (LONG)(v % 10UL));
+		i++;
+		v /= 10UL;
+	} while (v > 0UL);
+	while (i > 0L)
+	{
 		i--;
 		s[j] = tmp[i];
 		j++;
 	}
 	s[j] = '\0';
+	return j;
+}
+
+static void cc_ltoa_arg(STRPTR fn, LONG n, STRPTR s)
+{
+	char tmp[12];
+	LONG len;
+
+	len = cc_ltoa(n, (STRPTR)tmp);
+	if (!cc_buf_arg(fn, (APTR)s, (ULONG)len + 1UL))
+		return;
+	while (len >= 0L)
+	{
+		s[len] = tmp[len];
+		len--;
+	}
+}
+
+void __ASM__ __SAVE_DS__ ltoa(
+	__REG__(d0, LONG n),
+	__REG__(a0, STRPTR s))
+{
+	cc_ltoa_arg((STRPTR)"ltoa", n, s);
 }
 
 void __ASM__ __SAVE_DS__ stoa(
 	__REG__(d0, LONG n),
 	__REG__(a0, STRPTR s))
 {
-	SHORT sn;
-
-	sn = (SHORT)n;
-	ltoa((LONG)sn, s);
+	cc_ltoa_arg((STRPTR)"stoa", (LONG)(SHORT)n, s);
 }
 
 LONG __ASM__ __SAVE_DS__ toupper(

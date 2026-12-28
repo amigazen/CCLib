@@ -30,6 +30,8 @@ main(int argc, char **argv)
 	ct_suite_panic_stdio();
 	ct_suite_panic_io();
 	ct_suite_panic_dir();
+	ct_suite_panic_guard();
+	ct_suite_panic_damage();
 
 	ct_summary();
 

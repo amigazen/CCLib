@@ -242,7 +242,7 @@ void __ASM__ __SAVE_DS__ qsort(
 		cc_set_errno(CC_EINVAL);
 		return;
 	}
-	if (!cc_buf_mapped(base, nel * width) || !cc_buf_mapped(compar, 1UL))
+	if (!cc_buf_mapped((STRPTR)"qsort", base, nel * width) || !cc_buf_mapped((STRPTR)"qsort", compar, 1UL))
 		return;
 
 	ctx.base = (UBYTE *)base;
@@ -275,8 +275,8 @@ APTR __ASM__ __SAVE_DS__ bsearch(
 		cc_set_errno(CC_EINVAL);
 		return (APTR)NULL;
 	}
-	if (!cc_buf_mapped(key, width) || !cc_buf_mapped(base, nel * width)
-	    || !cc_buf_mapped(compar, 1UL))
+	if (!cc_buf_mapped((STRPTR)"bsearch", key, width) || !cc_buf_mapped((STRPTR)"bsearch", base, nel * width)
+	    || !cc_buf_mapped((STRPTR)"bsearch", compar, 1UL))
 		return (APTR)NULL;
 
 	b = (UBYTE *)base;

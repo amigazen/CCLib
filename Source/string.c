@@ -12,7 +12,7 @@
  * Stricmp  -> strcasecmp
  * ToUpper  -> strupr (and toupper in conv.c)
  * ToLower  -> tolower in conv.c
- * Strncpy  -> strcpy / strcat (unbounded C copies; size = ULONG_MAX)
+ * CopyMem  -> strcpy / strcat / strdup, whose arguments are measured anyway
  * Strnicmp -> no CClib LVO (would map to strncasecmp, not strncmp)
  *
  * Strncpy/Strncat take a destination *buffer size*, not C's "max chars
@@ -28,6 +28,39 @@
 #include "cclib_funcs.h"
 
 /* ---- shared Pure C helpers (one implementation for aliases) --------- */
+
+/*
+ * Copy n bytes whose length is known already.  Both ranges have been
+ * checked.  They may overlap: strcpy(p, p + 1) is not allowed, but old
+ * programs do it, so it goes on working.
+ */
+static void cc_str_move(STRPTR dst, STRPTR src, ULONG n)
+{
+	UBYTE *d;
+	UBYTE *s;
+
+	d = (UBYTE *)dst;
+	s = (UBYTE *)src;
+	if (n >= 16UL && (d + n <= s || s + n <= d))
+	{
+		CopyMem((APTR)s, (APTR)d, n);
+		return;
+	}
+	if (d <= s)
+	{
+		while (n > 0UL)
+		{
+			*d++ = *s++;
+			n--;
+		}
+		return;
+	}
+	while (n > 0UL)
+	{
+		n--;
+		d[n] = s[n];
+	}
+}
 
 static STRPTR cc_strchr(STRPTR s, LONG c)
 {
@@ -76,7 +109,7 @@ STRPTR __ASM__ __SAVE_DS__ index(
 	__REG__(d0, LONG c))
 {
 	/* BSD name; same as strchr. */
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"index", s))
 		return (STRPTR)NULL;
 	return cc_strchr(s, c);
 }
@@ -86,7 +119,7 @@ STRPTR __ASM__ __SAVE_DS__ rindex(
 	__REG__(d0, LONG c))
 {
 	/* BSD name; same as strrchr. */
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"rindex", s))
 		return (STRPTR)NULL;
 	return cc_strrchr(s, c);
 }
@@ -98,7 +131,7 @@ STRPTR __ASM__ __SAVE_DS__ strupr(
 
 	cc_task_UserData *ud;
 
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"strupr", s))
 		return s;
 
 	p = (UBYTE *)s;
@@ -119,7 +152,7 @@ STRPTR __ASM__ __SAVE_DS__ stpcrlf(
 	UBYTE *p;
 
 	/* CClib extension: truncate at first CR or LF (Pure C). */
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"stpcrlf", s))
 		return s;
 
 	p = (UBYTE *)s;
@@ -139,16 +172,17 @@ STRPTR __ASM__ __SAVE_DS__ strcat(
 	__REG__(a0, STRPTR dst),
 	__REG__(a1, STRPTR src))
 {
-	UBYTE *d;
+	LONG have;
+	LONG n;
 
-	/* Append via Strncpy at the existing NUL (same unlimited assumption). */
-	if (!cc_str_arg(dst) || !cc_str_arg(src))
+	have = cc_str_len((STRPTR)"strcat", dst);
+	if (have < 0L)
 		return dst;
-
-	d = (UBYTE *)dst;
-	while (*d)
-		d++;
-	(void)Strncpy(d, (UBYTE *)src, (ULONG)~0UL);
+	n = cc_str_len((STRPTR)"strcat", src);
+	if (n < 0L || !cc_buf_arg((STRPTR)"strcat", (APTR)dst, (ULONG)have + (ULONG)n + 1UL))
+		return dst;
+	cc_str_move(dst + have, src, (ULONG)n);
+	dst[have + n] = '\0';
 	return dst;
 }
 
@@ -156,7 +190,7 @@ STRPTR __ASM__ __SAVE_DS__ strchr(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, LONG c))
 {
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"strchr", s))
 		return (STRPTR)NULL;
 	return cc_strchr(s, c);
 }
@@ -169,7 +203,7 @@ LONG __ASM__ __SAVE_DS__ strcmp(
 	UBYTE *p2;
 
 	/* Pure C (case-sensitive; Stricmp is case-insensitive only). */
-	if (!cc_str_arg(s1) || !cc_str_arg(s2))
+	if (!cc_str_arg((STRPTR)"strcmp", s1) || !cc_str_arg((STRPTR)"strcmp", s2))
 		return 0L;
 
 	p1 = (UBYTE *)s1;
@@ -188,15 +222,12 @@ STRPTR __ASM__ __SAVE_DS__ strcpy(
 	__REG__(a0, STRPTR dst),
 	__REG__(a1, STRPTR src))
 {
-	/*
+	LONG n;
 
-	 * utility.library/Strncpy (V47): length-limited copy.  C strcpy has
-	 * no buffer size, so pass ULONG_MAX (caller must supply room).
-	 * Return dst for C semantics (Strncpy returns end-of-string or NULL).
-	 */
-	if (!cc_buf_arg((APTR)dst, 1UL) || !cc_str_arg(src))
+	n = cc_str_len((STRPTR)"strcpy", src);
+	if (n < 0L || !cc_buf_arg((STRPTR)"strcpy", (APTR)dst, (ULONG)n + 1UL))
 		return dst;
-	(void)Strncpy((UBYTE *)dst, (UBYTE *)src, (ULONG)~0UL);
+	cc_str_move(dst, src, (ULONG)n + 1UL);
 	return dst;
 }
 
@@ -209,7 +240,7 @@ LONG __ASM__ __SAVE_DS__ strcspn(
 	LONG n;
 	UBYTE found;
 
-	if (!cc_str_arg(s) || !cc_str_arg(reject))
+	if (!cc_str_arg((STRPTR)"strcspn", s) || !cc_str_arg((STRPTR)"strcspn", reject))
 		return 0L;
 
 	p = (UBYTE *)s;
@@ -241,18 +272,10 @@ LONG __ASM__ __SAVE_DS__ strcspn(
 LONG __ASM__ __SAVE_DS__ strlen(
 	__REG__(a0, STRPTR s))
 {
-	UBYTE *p;
 	LONG n;
 
-	/* Pure C - no strlen in AmigaOS 3.x utility.library. */
-	if (!cc_str_arg(s))
-		return 0L;
-
-	p = (UBYTE *)s;
-	n = 0;
-	while (*p++)
-		n++;
-	return n;
+	n = cc_str_len((STRPTR)"strlen", s);
+	return n < 0L ? 0L : n;
 }
 
 STRPTR __ASM__ __SAVE_DS__ strncat(
@@ -260,29 +283,24 @@ STRPTR __ASM__ __SAVE_DS__ strncat(
 	__REG__(a1, STRPTR src),
 	__REG__(d0, LONG n))
 {
-	UBYTE *d;
-	UBYTE *s;
-	LONG i;
+	LONG have;
+	LONG len;
 
 	/*
-
-	 * Pure C.  utility Strncat (V47) takes the full destination buffer
-	 * size, not C's "append at most n chars from src".
+	 * utility Strncat (V47) takes the full destination buffer size, not
+	 * C's "append at most n chars from src".
 	 * See https://developer.amigaos3.net/autodocs/utility.library/Strncat.html
 	 */
-	if (!cc_str_arg(dst) || (n > 0L && !cc_strn_arg(src, (ULONG)n)))
+	have = cc_str_len((STRPTR)"strncat", dst);
+	if (have < 0L)
 		return dst;
-	d = (UBYTE *)dst;
-	s = (UBYTE *)src;
-	while (*d)
-		d++;
-	i = 0;
-	while (i < n && s != (UBYTE *)NULL && s[i])
-	{
-		d[i] = s[i];
-		i++;
-	}
-	d[i] = 0;
+	len = 0L;
+	if (n > 0L)
+		len = cc_strn_len((STRPTR)"strncat", src, (ULONG)n);
+	if (len < 0L || !cc_buf_arg((STRPTR)"strncat", (APTR)dst, (ULONG)have + (ULONG)len + 1UL))
+		return dst;
+	cc_str_move(dst + have, src, (ULONG)len);
+	dst[have + len] = '\0';
 	return dst;
 }
 
@@ -291,7 +309,7 @@ LONG __ASM__ __SAVE_DS__ strcasecmp(
 	__REG__(a1, STRPTR s2))
 {
 	/* Case-insensitive compare via helper (Stricmp / locale ctype later). */
-	if (!cc_str_arg(s1) || !cc_str_arg(s2))
+	if (!cc_str_arg((STRPTR)"strcasecmp", s1) || !cc_str_arg((STRPTR)"strcasecmp", s2))
 		return 0L;
 
 	return cc_str_casecmp(cc_get_ud(), s1, s2);
@@ -304,32 +322,39 @@ LONG __ASM__ __SAVE_DS__ strncasecmp(
 {
 	if (n <= 0L)
 		return 0L;
-	if (!cc_strn_arg(s1, (ULONG)n) || !cc_strn_arg(s2, (ULONG)n))
+	if (!cc_strn_arg((STRPTR)"strncasecmp", s1, (ULONG)n) || !cc_strn_arg((STRPTR)"strncasecmp", s2, (ULONG)n))
 		return 0L;
 	return cc_str_ncasecmp(cc_get_ud(), s1, s2, n);
+}
+
+/* The vectors are in cc_heap_lvo.asm, see heap.c. */
+STRPTR __ASM__ __SAVE_DS__ cc_strdup_from(
+	__REG__(a0, STRPTR s),
+	__REG__(a1, APTR caller))
+{
+	LONG len;
+	STRPTR d;
+
+	len = cc_str_len((STRPTR)"strdup", s);
+	if (len < 0L)
+		return (STRPTR)NULL;
+	d = (STRPTR)cc_malloc_from((ULONG)len + 1UL, caller);
+	if (d != (STRPTR)NULL)
+		cc_str_move(d, s, (ULONG)len + 1UL);
+	return d;
 }
 
 STRPTR __ASM__ __SAVE_DS__ strdup(
 	__REG__(a0, STRPTR s))
 {
-	LONG len;
-	STRPTR d;
-
-	if (!cc_str_arg(s))
-		return (STRPTR)NULL;
-	len = strlen(s);
-	d = (STRPTR)malloc((ULONG)(len + 1L));
-	if (d == (STRPTR)NULL)
-		return (STRPTR)NULL;
-	(void)strcpy(d, s);
-	return d;
+	return cc_strdup_from(s, (APTR)NULL);
 }
 
-STRPTR __ASM__ __SAVE_DS__ strndup(
+STRPTR __ASM__ __SAVE_DS__ cc_strndup_from(
 	__REG__(a0, STRPTR s),
-	__REG__(d0, LONG n))
+	__REG__(d0, LONG n),
+	__REG__(a1, APTR caller))
 {
-	LONG i;
 	LONG len;
 	STRPTR d;
 
@@ -338,61 +363,50 @@ STRPTR __ASM__ __SAVE_DS__ strndup(
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (n > 0L && !cc_strn_arg(s, (ULONG)n))
-		return (STRPTR)NULL;
 	len = 0L;
-	while (len < n && s[len] != '\0')
-		len++;
-	d = (STRPTR)malloc((ULONG)(len + 1L));
+	if (n > 0L)
+		len = cc_strn_len((STRPTR)"strndup", s, (ULONG)n);
+	if (len < 0L)
+		return (STRPTR)NULL;
+	d = (STRPTR)cc_malloc_from((ULONG)len + 1UL, caller);
 	if (d == (STRPTR)NULL)
 		return (STRPTR)NULL;
-	i = 0L;
-	while (i < len)
-	{
-		d[i] = s[i];
-		i++;
-	}
+	cc_str_move(d, s, (ULONG)len);
 	d[len] = '\0';
 	return d;
+}
+
+STRPTR __ASM__ __SAVE_DS__ strndup(
+	__REG__(a0, STRPTR s),
+	__REG__(d0, LONG n))
+{
+	return cc_strndup_from(s, n, (APTR)NULL);
 }
 
 LONG __ASM__ __SAVE_DS__ strnlen(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, LONG maxlen))
 {
-	LONG i;
+	LONG n;
 
 	if (maxlen <= 0L)
 		return 0L;
-	if (!cc_strn_arg(s, (ULONG)maxlen))
-		return 0L;
-	i = 0L;
-	while (i < maxlen && s[i] != '\0')
-		i++;
-	return i;
+	n = cc_strn_len((STRPTR)"strnlen", s, (ULONG)maxlen);
+	return n < 0L ? 0L : n;
 }
 
 STRPTR __ASM__ __SAVE_DS__ stpcpy(
 	__REG__(a0, STRPTR dst),
 	__REG__(a1, STRPTR src))
 {
-	UBYTE *d;
-	UBYTE *s;
+	LONG n;
 
 	/* Like strcpy but returns pointer to the terminating NUL. */
-
-	if (!cc_buf_arg((APTR)dst, 1UL) || !cc_str_arg(src))
+	n = cc_str_len((STRPTR)"stpcpy", src);
+	if (n < 0L || !cc_buf_arg((STRPTR)"stpcpy", (APTR)dst, (ULONG)n + 1UL))
 		return (STRPTR)NULL;
-	d = (UBYTE *)dst;
-	s = (UBYTE *)src;
-	while (*s != 0)
-	{
-		*d = *s;
-		d++;
-		s++;
-	}
-	*d = 0;
-	return (STRPTR)d;
+	cc_str_move(dst, src, (ULONG)n + 1UL);
+	return dst + n;
 }
 
 STRPTR __ASM__ __SAVE_DS__ stpncpy(
@@ -415,8 +429,8 @@ STRPTR __ASM__ __SAVE_DS__ stpncpy(
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (n > 0L && (!cc_buf_arg((APTR)dst, (ULONG)n)
-	    || !cc_strn_arg(src, (ULONG)n)))
+	if (n > 0L && (!cc_buf_arg((STRPTR)"stpncpy", (APTR)dst, (ULONG)n)
+	    || !cc_strn_arg((STRPTR)"stpncpy", src, (ULONG)n)))
 		return (STRPTR)NULL;
 	if (n == 0L)
 		return dst;
@@ -453,8 +467,8 @@ LONG __ASM__ __SAVE_DS__ strncmp(
 	 * Pure C for case-sensitive compare.  utility Strnicmp is
 	 * case-insensitive (maps to strncasecmp, not strncmp).
 	 */
-	if (n > 0L && (!cc_strn_arg(s1, (ULONG)n)
-	    || !cc_strn_arg(s2, (ULONG)n)))
+	if (n > 0L && (!cc_strn_arg((STRPTR)"strncmp", s1, (ULONG)n)
+	    || !cc_strn_arg((STRPTR)"strncmp", s2, (ULONG)n)))
 		return 0L;
 	p1 = (UBYTE *)s1;
 	p2 = (UBYTE *)s2;
@@ -493,11 +507,11 @@ STRPTR __ASM__ __SAVE_DS__ strncpy(
 	 */
 	if (n == 0L)
 	{
-		if (dst != (STRPTR)NULL && !cc_buf_mapped((APTR)dst, 1UL))
+		if (dst != (STRPTR)NULL && !cc_buf_mapped((STRPTR)"strncpy", (APTR)dst, 1UL))
 			return dst;
 	}
-	else if (!cc_buf_arg((APTR)dst, (ULONG)n)
-	    || !cc_strn_arg(src, n > 0L ? (ULONG)n : 1UL))
+	else if (!cc_buf_arg((STRPTR)"strncpy", (APTR)dst, (ULONG)n)
+	    || !cc_strn_arg((STRPTR)"strncpy", src, n > 0L ? (ULONG)n : 1UL))
 		return dst;
 	d = (UBYTE *)dst;
 	s = (UBYTE *)src;
@@ -529,7 +543,7 @@ STRPTR __ASM__ __SAVE_DS__ strpbrk(
 	UBYTE *p;
 	UBYTE *a;
 
-	if (!cc_str_arg(s) || !cc_str_arg(accept))
+	if (!cc_str_arg((STRPTR)"strpbrk", s) || !cc_str_arg((STRPTR)"strpbrk", accept))
 		return (STRPTR)NULL;
 
 	p = (UBYTE *)s;
@@ -551,7 +565,7 @@ STRPTR __ASM__ __SAVE_DS__ strrchr(
 	__REG__(a0, STRPTR s),
 	__REG__(d0, LONG c))
 {
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"strrchr", s))
 		return (STRPTR)NULL;
 	return cc_strrchr(s, c);
 }
@@ -565,7 +579,7 @@ LONG __ASM__ __SAVE_DS__ strspn(
 	LONG n;
 	UBYTE found;
 
-	if (!cc_str_arg(s) || !cc_str_arg(accept))
+	if (!cc_str_arg((STRPTR)"strspn", s) || !cc_str_arg((STRPTR)"strspn", accept))
 		return 0L;
 
 	p = (UBYTE *)s;
@@ -603,7 +617,7 @@ STRPTR __ASM__ __SAVE_DS__ strstr(
 	UBYTE *p;
 	UBYTE *q;
 
-	if (!cc_str_arg(haystack) || !cc_str_arg(needle))
+	if (!cc_str_arg((STRPTR)"strstr", haystack) || !cc_str_arg((STRPTR)"strstr", needle))
 		return (STRPTR)NULL;
 
 	h = (UBYTE *)haystack;
@@ -639,9 +653,9 @@ STRPTR __ASM__ __SAVE_DS__ strtok(
 	UBYTE found;
 
 	/* Pure C; continuation pointer lives in per-task task_UserData. */
-	if (!cc_str_arg(delim))
+	if (!cc_str_arg((STRPTR)"strtok", delim))
 		return (STRPTR)NULL;
-	if (s != (STRPTR)NULL && !cc_str_mapped(s))
+	if (s != (STRPTR)NULL && !cc_str_arg((STRPTR)"strtok", s))
 		return (STRPTR)NULL;
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
@@ -716,7 +730,7 @@ STRPTR __ASM__ __SAVE_DS__ strrv(
 	UBYTE tmp;
 
 	/* CClib extension (Pure C). */
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"strrv", s))
 		return s;
 	if (*s == 0)
 		return s;
@@ -747,11 +761,9 @@ STRPTR __ASM__ __SAVE_DS__ strnrv(
 	/* CClib extension: reverse first n bytes (Pure C). */
 	if (n <= 0)
 		return s;
-	if (!cc_str_arg(s))
+	len = cc_str_len((STRPTR)"strnrv", s);
+	if (len < 0L)
 		return s;
-	len = 0;
-	while (s[len])
-		len++;
 	if (n > len)
 		n = len;
 	if (n <= 1)
@@ -779,7 +791,7 @@ STRPTR __ASM__ __SAVE_DS__ bcpl_strcpy(
 	UBYTE i;
 
 	/* BCPL BSTR (BPTR) to C string via exec BADDR (Pure C over OS types). */
-	if (!cc_buf_arg((APTR)dst, 1UL))
+	if (!cc_buf_arg((STRPTR)"bcpl_strcpy", (APTR)dst, 1UL))
 		return dst;
 
 	d = (UBYTE *)dst;
@@ -792,10 +804,13 @@ STRPTR __ASM__ __SAVE_DS__ bcpl_strcpy(
 	if (!cc_addr_readable((APTR)b))
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
+		cc_panic((STRPTR)"bcpl_strcpy", (APTR)b,
+			(STRPTR)"this is not an address of memory");
 		return dst;
 	}
 	len = b[0];
+	if (!cc_buf_arg((STRPTR)"bcpl_strcpy", (APTR)dst, (ULONG)len + 1UL))
+		return dst;
 	for (i = 0; i < len; i++)
 		d[i] = b[i + 1];
 	d[len] = 0;
@@ -807,52 +822,22 @@ ULONG __ASM__ __SAVE_DS__ strlcpy(
 	__REG__(a1, STRPTR src),
 	__REG__(d0, ULONG size))
 {
-	UBYTE *d;
-	UBYTE *s;
+	LONG len;
 	ULONG n;
-	ULONG srclen;
 
-	/*
-
-	 * BSD strlcpy: buffer-size semantics (NUL-terminate when size>0).
-	 * utility Strncpy is equivalent; Pure C keeps the LVO self-contained.
-	 */
-	if (!cc_str_arg(src) || (size > 0UL && !cc_buf_arg((APTR)dst, size)))
+	/* BSD strlcpy: size is the whole buffer, NUL-terminate if size > 0. */
+	len = cc_str_len((STRPTR)"strlcpy", src);
+	if (len < 0L || (size > 0UL && !cc_buf_arg((STRPTR)"strlcpy", (APTR)dst, size)))
 		return 0UL;
-	d = (UBYTE *)dst;
-	s = (UBYTE *)src;
-	srclen = 0UL;
-	if (s != (UBYTE *)NULL)
-	{
-		while (s[srclen] != 0)
-			srclen++;
-	}
-
-	if (d == (UBYTE *)NULL)
-		return srclen;
-	if (size == 0UL)
-		return srclen;
+	if (dst == (STRPTR)NULL || size == 0UL)
+		return (ULONG)len;
 
 	n = size - 1UL;
-	if (s == (UBYTE *)NULL)
-	{
-		d[0] = 0;
-		return 0UL;
-	}
-	if (n > srclen)
-		n = srclen;
-	{
-		ULONG i;
-
-		i = 0UL;
-		while (i < n)
-		{
-			d[i] = s[i];
-			i++;
-		}
-		d[n] = 0;
-	}
-	return srclen;
+	if (n > (ULONG)len)
+		n = (ULONG)len;
+	cc_str_move(dst, src, n);
+	dst[n] = '\0';
+	return (ULONG)len;
 }
 
 ULONG __ASM__ __SAVE_DS__ strlcat(
@@ -860,52 +845,28 @@ ULONG __ASM__ __SAVE_DS__ strlcat(
 	__REG__(a1, STRPTR src),
 	__REG__(d0, ULONG size))
 {
-	UBYTE *d;
-	UBYTE *s;
+	LONG len;
 	ULONG dlen;
-	ULONG slen;
 	ULONG n;
-	ULONG i;
 
-	if (!cc_str_arg(src) || (size > 0UL && !cc_buf_arg((APTR)dst, size)))
+	len = cc_str_len((STRPTR)"strlcat", src);
+	if (len < 0L || (size > 0UL && !cc_buf_arg((STRPTR)"strlcat", (APTR)dst, size)))
 		return 0UL;
-
-	d = (UBYTE *)dst;
-	s = (UBYTE *)src;
-	slen = 0UL;
-	if (s != (UBYTE *)NULL)
-	{
-		while (s[slen] != 0)
-			slen++;
-	}
-
-	if (d == (UBYTE *)NULL)
-		return slen;
-	if (size == 0UL)
-		return slen;
+	if (dst == (STRPTR)NULL || size == 0UL)
+		return (ULONG)len;
 
 	dlen = 0UL;
-	while (dlen < size && d[dlen] != 0)
+	while (dlen < size && dst[dlen] != '\0')
 		dlen++;
 	if (dlen == size)
-		return size + slen;
+		return size + (ULONG)len;
 
 	n = size - dlen - 1UL;
-	if (s == (UBYTE *)NULL)
-	{
-		d[dlen] = 0;
-		return dlen;
-	}
-	if (n > slen)
-		n = slen;
-	i = 0UL;
-	while (i < n)
-	{
-		d[dlen + i] = s[i];
-		i++;
-	}
-	d[dlen + n] = 0;
-	return dlen + slen;
+	if (n > (ULONG)len)
+		n = (ULONG)len;
+	cc_str_move(dst + dlen, src, n);
+	dst[dlen + n] = '\0';
+	return dlen + (ULONG)len;
 }
 
 STRPTR __ASM__ __SAVE_DS__ strtok_r(
@@ -919,16 +880,16 @@ STRPTR __ASM__ __SAVE_DS__ strtok_r(
 	UBYTE *d;
 	UBYTE found;
 
-	if (!cc_str_arg(delim))
+	if (!cc_str_arg((STRPTR)"strtok_r", delim))
 		return (STRPTR)NULL;
 	if (saveptr == (char **)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (!cc_buf_mapped((APTR)saveptr, sizeof(char *)))
+	if (!cc_buf_mapped((STRPTR)"strtok_r", (APTR)saveptr, sizeof(char *)))
 		return (STRPTR)NULL;
-	if (s != (STRPTR)NULL && !cc_str_mapped(s))
+	if (s != (STRPTR)NULL && !cc_str_arg((STRPTR)"strtok_r", s))
 		return (STRPTR)NULL;
 
 	sp = saveptr;
@@ -1001,7 +962,7 @@ STRPTR __ASM__ __SAVE_DS__ strlwr(
 
 	cc_task_UserData *ud;
 
-	if (!cc_str_arg(s))
+	if (!cc_str_arg((STRPTR)"strlwr", s))
 		return s;
 
 	p = (UBYTE *)s;

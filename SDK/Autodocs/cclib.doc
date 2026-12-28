@@ -84,6 +84,7 @@ cclib.library/heap_free
 cclib.library/malloc
 cclib.library/calloc
 cclib.library/realloc
+cclib.library/reallocarray
 cclib.library/free
 cclib.library/be_free
 cclib.library/malloc_size
@@ -193,6 +194,8 @@ cclib.library/vfprintf
 cclib.library/vsprintf
 cclib.library/vsnprintf
 cclib.library/snprintf
+cclib.library/vasprintf
+cclib.library/asprintf
 cclib.library/fgetpos
 cclib.library/fsetpos
 cclib.library/time
@@ -298,6 +301,79 @@ cclib.library/--background--                      cclib.library/--background--
 	string that runs into such memory, and a block the heap does not
 	know are programming errors: EINVAL and a panic (code 20).  ROM and
 	graphics card memory are accepted, and strings may have any length.
+
+	If the pointer is the start of a heap block, its size is known and
+	checked as well.  A copy, a read() or a string that needs more room
+	than the block has panics before anything is written, and so does the
+	use of a block that was freed a short while ago, or a string without
+	a NUL inside its block.  A size argument counts in full: fgets(p, 80,
+	f) with 8 bytes at p panics, however short the line is.  Exceptions
+	are snprintf(), vsnprintf() and strncat(), which go by the length of
+	the text, and memchr() and memccpy(), which may find their character
+	earlier.  The source of a counted string function such as strnlen()
+	or strncmp() is not held to the size of its block.  sprintf(), gets()
+	and %s, %[ and %c of scanf() cannot know the length in advance; they
+	stop at the end of the block and then panic.  Nothing of this works
+	for a pointer into the middle of a block, or for arrays on the stack
+	and static ones.
+
+    HEAP
+	Each block has a header of 24 bytes in front of it and at least 4
+	bytes with a known value behind it.  free(), realloc() and
+	malloc_size() check both, and the links to the neighbours, before
+	they change anything.  A block that was written past its end or whose
+	header is damaged causes a panic and stays allocated.  All functions
+	that allocate, _alloc() and sbrk() too, use the same kind of block.
+
+	Freed blocks are filled with $DEADBEEF and held back for a while, so
+	that a second free() and a write to the block are noticed.  Up to 128
+	blocks wait, with 1/32 of the free memory but no less than 4 KB and
+	no more than 64 KB in all; a block larger than a quarter of that is
+	released at once.  If memory runs out they are all released first.
+
+	When the program ends, its memory pool is deleted as a whole.  The
+	blocks are not looked at, so a damaged heap does no harm there.
+
+    PANICS
+	A panic writes one line to the standard output:
+
+	    CClib: panic in strcpy(): 9 bytes needed, but the block has 8
+	    ($0803A2C8)
+
+	with the function, the reason and the pointer.  With the CRT, the
+	place where a heap block was allocated and a backtrace follow; line
+	numbers need debug information in the program.  A program started
+	from Workbench, or one without standard output, shows the line in a
+	requester, unless pr_WindowPtr is -1 or the panic mode is 1.  Then
+	the program ends with code 20 as described for SetPanicMode().  Each
+	thread reports its own panic.
+
+    STACK
+	SetSTDIO puts a mark at the end of the stack of each task.  Functions
+	that do I/O or wait, malloc() and free() look at it and panic if it
+	was overwritten.  This comes after the damage and before most of the
+	crashes.  A program that has switched to another stack since then is
+	not checked.
+
+    DEBUGGING
+	SetSTDIO reads the variable CCLIB, which may hold these words,
+	separated by blanks or commas:
+
+	leaks    - at the end, list the heap blocks that were not freed (the
+	           first 20), those that were written past their end, and
+	           those that were written to after free()
+	malloc=n - let the n-th allocation of the program fail, once, with
+	           ENOMEM
+	open=n   - let the n-th file that the program opens through the
+	           library fail, once, with ENOENT
+
+	Example:  SetEnv CCLIB "leaks malloc=12".  The leak report names the
+	place of each allocation: the caller of malloc(), calloc(),
+	realloc(), reallocarray(), heap_alloc(), strdup(), strndup() or
+	asprintf().  Blocks that other functions allocate, such as getcwd()
+	with NULL or getline(), are listed without a place.  The report goes
+	to the standard output.  Setting CCLIB with SetEnv affects every
+	program that uses the library; Set limits it to one Shell.
 
     DESCRIPTORS
 	A descriptor is a small number: 0, 1 and 2 are standard input,
@@ -416,6 +492,10 @@ cclib.library/SetSTDIO                                  cclib.library/SetSTDIO
    FUNCTION
 	Allocates a task_UserData structure and attaches it to the current task's tc_UserData field. For a program it comes with a heap (CreatePool), a descriptor table and empty FILE, DIR and child lists. When tc_UserData holds the session of another task, as ccpthread.lib arranges for a new thread, the caller joins that program instead and uses its heap and files.
 
+	It also puts a mark at the end of the stack to detect an overflow,
+	and for a program it reads the variable CCLIB.  See STACK and
+	DEBUGGING in --background--.
+
 	The previous tc_UserData pointer is saved in old_ud so ClearSTDIO can restore it. Call SetSTDIO (or let SetupSTDIO call it) before any other CClib routine that touches task state.
 
 	Do not overwrite tc_UserData while CClib is active. Only one task_UserData block should be attached per task at a time.
@@ -471,8 +551,9 @@ cclib.library/ClearSTDIO                              cclib.library/ClearSTDIO
 	Ends the CClib process session started by SetupSTDIO (or SetSTDIO).
 	Tear-down order: scdir_clean, kill_children, free getenv scratch,
 	DeleteMsgPort(exeport) if present, restore the current directory,
-	closeall, freeall, restore tc_UserData from old_ud, FreeMem the
-	task_UserData block.
+	close the open DIRs, closeall, delete the heap pool as a whole,
+	restore tc_UserData from old_ud, FreeMem the task_UserData block.
+	With CCLIB set to leaks the heap report is written before closeall.
 
 	In a program with threads each task calls it.  Files and heap are
 	released by the last one; if that is not the main task, the streams
@@ -494,7 +575,7 @@ cclib.library/ClearSTDIO                              cclib.library/ClearSTDIO
 	session contract.
 
    SEE ALSO
-	SetSTDIO, GetSTDIO, closeall, SetupSTDIO, freeall
+	SetSTDIO, GetSTDIO, closeall, SetupSTDIO
 
    (LVO bias -42)
 
@@ -537,7 +618,7 @@ cclib.library/SetAbortFunc                          cclib.library/SetAbortFunc
 	Registers: a0=abortfunc
 
    FUNCTION
-	Registers abort_func in task_UserData. When Ctrl-C arrives (console or Break command), the next CClib function that does I/O or waits clears the signal and calls abortfunc(20). A panic calls the same function.
+	Registers abort_func in task_UserData. When Ctrl-C arrives (console or Break command), the next CClib function that does I/O or waits clears the signal and calls abortfunc(20). A panic calls the same function with 20, after it has printed its message.
 
 	The default handler is the exitfunc passed to SetupSTDIO (the CRT passes cc_crt_abort, which runs the atexit handlers and ends the program). Each thread has its own handler. Replace it when you need to unwind custom state before terminating.
 
@@ -653,13 +734,15 @@ cclib.library/SetPanicMode                          cclib.library/SetPanicMode
 
    FUNCTION
 	A panic reports a programming error, such as a closed FILE * or a
-	pointer free() does not know. It prints a message and then:
+	pointer free() does not know. It prints a message, see PANICS in
+	--background--, and then:
 
 	0 (default) - calls the abort handler of SetAbortFunc; without one,
 	    ends the session with ClearSTDIO and the program with Exit(20).
 	1 - calls the abort handler if there is one and never ends the
 	    program itself. The function that panicked then returns its
-	    error value, with errno set. For test programs.
+	    error value, with errno set. There is no requester. For test
+	    programs and for servers.
 
 	The mode belongs to the calling task. The function is private to CClib
 	and its test programs: declared in <private/cc_panic.h>.
@@ -962,7 +1045,7 @@ cclib.library/read                                          cclib.library/read
 	len - maximum byte count
 
    RESULT
-	Number of bytes read (0 at EOF), or -1 with errno EBADF.
+	Number of bytes read (0 at EOF), or -1 with errno EBADF, EINVAL (buf is NULL or len is negative) or a translated IoErr().
 
    NOTES
 	fd must be a descriptor from open(), not a BPTR.
@@ -992,7 +1075,7 @@ cclib.library/write                                        cclib.library/write
 	len - byte count
 
    RESULT
-	Bytes written, or -1 with errno EBADF (or EINVAL if an O_APPEND Seek to EOF fails).
+	Bytes written, or -1 with errno EBADF, EINVAL (buf is NULL, len is negative or an O_APPEND Seek to EOF fails) or a translated IoErr().
 
    NOTES
 	Stream fflush maps short writes to EOF return on the FILE API.
@@ -1132,7 +1215,7 @@ cclib.library/getcwd                                      cclib.library/getcwd
 
    INPUTS
 	buf - buffer, or NULL
-	size - its size in bytes
+	size - its size in bytes; not more than buf really has
 
    RESULT
 	The path, or NULL with errno ERANGE (buffer too small), EINVAL (size
@@ -1199,7 +1282,8 @@ cclib.library/realpath                                  cclib.library/realpath
 	ENOMEM or another translated IoErr().
 
    NOTES
-	The object must exist.
+	The object must exist. A heap block smaller than PATH_MAX is accepted
+	as long as the name fits into it; a longer name panics.
 
    SEE ALSO
 	getcwd, chdir
@@ -1479,12 +1563,12 @@ cclib.library/setvbuf                                    cclib.library/setvbuf
 
    INPUTS
 	stream - FILE *
-	buf - caller buffer or NULL
+	buf - caller buffer of at least size bytes, or NULL
 	mode - _IOFBF, _IOLBF, or _IONBF
 	size - buffer length
 
    RESULT
-	0 on success. CC_HASBUF or CC_NOBUFMEM on failure (see stdio.h).
+	0 on success. CC_HASBUF or CC_NOBUFMEM on failure (see stdio.h), -1 for an invalid stream or buffer.
 
    NOTES
 	_IONBF or size 0 uses the one-byte _bytbuf (unbuffered behavior).
@@ -1569,7 +1653,7 @@ cclib.library/tmpnam                                      cclib.library/tmpnam
 	The returned string is reused on the next tmpnam() call in the same task when s was NULL.
 
    INPUTS
-	s - optional caller buffer (recommended size 32+), or NULL
+	s - optional caller buffer of L_tmpnam bytes, or NULL
 
    RESULT
 	STRPTR to the pathname. Caller must not free library-owned storage.
@@ -2127,7 +2211,7 @@ cclib.library/gets                                          cclib.library/gets
 	Registers: a0=s
 
    FUNCTION
-	Reads bytes from *stdin_p until newline or EOF, storing into s without a maximum length check. The newline is discarded; a NUL terminator is written.
+	Reads bytes from *stdin_p until newline or EOF, storing into s without a maximum length check, unless s is the start of a heap block: a line that does not fit into the block panics. The newline is discarded; a NUL terminator is written.
 
 	Returns NULL on immediate EOF with no data read. This is the classic unsafe gets(); prefer fgets() when the buffer size is known.
 
@@ -2161,7 +2245,7 @@ cclib.library/fgets                                        cclib.library/fgets
 
    INPUTS
 	s - output buffer
-	n - buffer size (including NUL)
+	n - buffer size (including NUL); not more than s really has
 	stream - FILE *
 
    RESULT
@@ -2204,7 +2288,8 @@ cclib.library/getline                                    cclib.library/getline
    NOTES
 	A last line without delimiter is returned as it is. A buffer in
 	*lineptr must come from malloc(); any other pointer panics when it
-	has to grow.
+	has to grow. If *n is larger than that block, the function panics
+	at once.
 
    SEE ALSO
 	getdelim, fgets
@@ -2241,7 +2326,8 @@ cclib.library/getdelim                                  cclib.library/getdelim
    NOTES
 	A last line without delimiter is returned as it is. A buffer in
 	*lineptr must come from malloc(); any other pointer panics when it
-	has to grow.
+	has to grow. If *n is larger than that block, the function panics
+	at once.
 
    SEE ALSO
 	getline, fgets
@@ -2302,6 +2388,9 @@ cclib.library/scanf                                        cclib.library/scanf
 	A field that breaks off, as in "0x" or "1e" without digits after it, is
 	no number and does not match.
 
+	If a destination is the start of a heap block, the result must fit
+	into it. %s, %[ and %c stop at the end of the block and panic.
+
 	The character that ends a field, or that does not match the format, stays in the stream: the next getchar, gets or scanf reads it. After reading a number from a line, the newline is therefore still there.
 
    INPUTS
@@ -2348,9 +2437,10 @@ cclib.library/printf                                      cclib.library/printf
 
 	%s of NULL sets EINVAL and prints "(null)" (sentinel, no panic). A
 	string may have any length. One that starts in or runs into memory
-	that does not exist is EINVAL plus panic 20, and the conversion
-	fails; with a precision (%.10s) no more is read than that. The same
-	goes for the address given to %n, except that NULL prints nothing.
+	that does not exist, or has no end inside its heap block, is EINVAL
+	plus panic 20, and the conversion fails; with a precision (%.10s) no
+	more is read than that. The same goes for the format string and for
+	the address given to %n, except that NULL prints nothing.
 	Prefer vprintf when you already have an APTR arg block.
 
    INPUTS
@@ -2544,7 +2634,7 @@ cclib.library/sprintf                                    cclib.library/sprintf
 	rules: LONG for integers (32-bit default, %h short, %ld long), two LONG
 	words per DOUBLE for %e/%f/%g.
 	The returned count excludes the terminating NUL. %s follows the same
-	NULL / TypeOfMem / missing-NUL validation as printf. Prefer vsprintf when
+	validation as printf. Prefer vsprintf when
 	you already have an APTR arg block (for example library-internal callers).
 
    INPUTS
@@ -2556,10 +2646,12 @@ cclib.library/sprintf                                    cclib.library/sprintf
 	LONG - number of characters written excluding the NUL terminator, or -1 on error.
 
    NOTES
-	No bounds checking is performed; buffer overrun is the caller's responsibility.
+	If s is the start of a heap block, output stops at its end and the
+	function panics. For any other buffer nothing is checked: overrun is
+	the caller's responsibility. Prefer snprintf().
 
    SEE ALSO
-	printf, scanf, fprintf, fscanf, sscanf, vsprintf
+	printf, scanf, fprintf, fscanf, sscanf, vsprintf, snprintf, asprintf
 
    (LVO bias -342)
 
@@ -2573,15 +2665,15 @@ cclib.library/_alloc                                      cclib.library/_alloc
 	Registers: a0=ud, d0=size, d1=flags
 
    FUNCTION
-	Allocates memory with AllocPooled from the session pool created by SetSTDIO (MEMF_ANY) and links the block on the program's RAM list, which its threads share. This is the lowest allocation layer used by sbrk, malloc, and internal bookkeeping. Each block is prefixed with a MemBlk header; the returned pointer points past that header. Obtain the task_UserData pointer with GetSTDIO. The pool is not chip or fast memory. The only flag honored is MEMF_CLEAR, which zeros the block through memset (longword stores and CopyMemQuick doubling). AllocPooled itself does not clear. Other flags are ignored.
+	Allocates memory with AllocPooled from the session pool created by SetSTDIO (MEMF_ANY) and links the block on the program's RAM list, which its threads share. This is the lowest allocation layer; its blocks are the same as those of malloc, see HEAP in --background--. The returned pointer points past the header. Obtain the task_UserData pointer with GetSTDIO. The pool is not chip or fast memory. The only flag honored is MEMF_CLEAR, which zeros the block through memset (longword stores and CopyMemQuick doubling). AllocPooled itself does not clear. Other flags are ignored.
 
    INPUTS
 	APTR ud - task_UserData from GetSTDIO.
-	LONG size - payload bytes requested (header added internally).
+	LONG size - payload bytes requested (header and guard added internally).
 	LONG flags - MEMF_CLEAR to zero the block; other Exec flags are ignored.
 
    RESULT
-	APTR - pointer to allocated payload, or NULL if AllocPooled failed.
+	APTR - pointer to allocated payload, or NULL if size is 0 or less, or no memory is available.
 
    SEE ALSO
 	_fre, _freall, sbrk, malloc, GetSTDIO
@@ -2598,7 +2690,7 @@ cclib.library/_fre                                          cclib.library/_fre
 	Registers: a0=ud, a1=ptr
 
    FUNCTION
-	Frees a block previously returned by _alloc or sbrk for the given task_UserData. The pointer must be the payload address (after the internal MemBlk header). The block is taken off the program's RAM list and returned to the session pool with FreePooled. A pointer that is not on that list sets errno to EINVAL and panics; it is not passed to FreePooled. NULL is ignored.
+	Frees a block previously returned by _alloc or sbrk for the given task_UserData. The pointer must be the payload address (after the internal MemBlk header). The block is checked, taken off the program's RAM list and held back for a while before it goes to the session pool, see HEAP in --background--. A pointer that is not on that list, or a damaged block, sets errno to EINVAL and panics; it is not passed to FreePooled. NULL is ignored.
 
    INPUTS
 	APTR ud - task_UserData from GetSTDIO.
@@ -2608,7 +2700,8 @@ cclib.library/_fre                                          cclib.library/_fre
 	None.
 
    NOTES
-	Do not pass pointers from malloc/free; those use a different header layout.
+	Blocks of malloc and _alloc have the same layout; free() and _fre()
+	accept both.
 
    SEE ALSO
 	_alloc, _freall, sbrk, free
@@ -2625,7 +2718,11 @@ cclib.library/_freall                                    cclib.library/_freall
 	Registers: a0=ud
 
    FUNCTION
-	Walks ud->RAM and FreePooleds every MemBlk of the program: all memory from _alloc, sbrk, malloc and friends, also that of other threads. Does not DeletePool and does not reset the heap free-list anchors used by malloc; use freeall for a full teardown including heap state and open file lists.
+	Frees all memory of the program at once: everything from _alloc,
+	sbrk, malloc and friends, also that of other threads. The session
+	pool is deleted and a new one created; the blocks are not looked at,
+	so this works with a damaged heap too. It does not close files; use
+	freeall for that.
 
    INPUTS
 	APTR ud - task_UserData from GetSTDIO.
@@ -2657,7 +2754,7 @@ cclib.library/sbrk                                          cclib.library/sbrk
 	APTR - pointer to new memory, or (APTR)-1 if allocation failed.
 
    NOTES
-	Free with _fre using the same task_UserData, not free().
+	Free with _fre using the same task_UserData, or with free().
 
    SEE ALSO
 	_alloc, _fre, malloc, heap_alloc
@@ -2682,6 +2779,10 @@ cclib.library/heap_alloc                              cclib.library/heap_alloc
    RESULT
 	APTR - pointer to allocated block, or NULL on failure.
 
+   NOTES
+	A donated block has no guard and its size is not checked by the
+	string and memory functions.
+
    SEE ALSO
 	heap_free, malloc, calloc, be_free
 
@@ -2697,7 +2798,7 @@ cclib.library/heap_free                                cclib.library/heap_free
 	Registers: a0=ptr
 
    FUNCTION
-	Returns memory obtained from heap_alloc (or malloc/calloc/realloc) to the program's heap. heap_free calls free. A pool block is returned to the session pool. A pointer that heap_alloc returned from a be_free donation is dropped and is not FreePooled.
+	Returns memory obtained from heap_alloc (or malloc/calloc/realloc) to the program's heap. heap_free calls free. A pointer that heap_alloc returned from a be_free donation is dropped and is not FreePooled.
 
    INPUTS
 	APTR ptr - pointer from heap_alloc, malloc, calloc, or realloc.
@@ -2720,19 +2821,20 @@ cclib.library/malloc                                      cclib.library/malloc
 	Registers: d0=size
 
    FUNCTION
-	Allocates at least size bytes from the program's session pool (MEMF_ANY). The requested size is rounded up to a multiple of eight bytes; malloc_size reports the rounded value. A ULONG size word precedes the returned pointer. The pool does not select chip or fast RAM. Sets errno to ENOMEM on failure, also for a size too large to round up. Threads of one program may free each other's blocks.
+	Allocates size bytes from the program's session pool (MEMF_ANY). The address is a multiple of eight. A header of 24 bytes and a guard of at least 4 surround the block, see HEAP in --background--; malloc_size reports the size that was asked for. The pool does not select chip or fast RAM. Sets errno to ENOMEM on failure, also for a size close to 2 GB or above. Threads of one program may free each other's blocks.
 
    INPUTS
-	ULONG size - minimum number of payload bytes.
+	ULONG size - number of bytes.
 
    RESULT
 	APTR - pointer to allocated memory, or NULL if unavailable.
 
    NOTES
-	malloc(0) may return NULL or a unique freeable pointer depending on availability; both are valid historic behaviour.
+	malloc(0) returns a unique pointer that can be freed, or NULL if there
+	is no memory. No byte may be written there.
 
    SEE ALSO
-	calloc, realloc, free, malloc_size, heap_alloc
+	calloc, realloc, reallocarray, free, malloc_size, heap_alloc
 
    (LVO bias -384)
 
@@ -2756,7 +2858,7 @@ cclib.library/calloc                                      cclib.library/calloc
 	APTR - pointer to zeroed block, or NULL on failure.
 
    SEE ALSO
-	malloc, realloc, free
+	malloc, realloc, reallocarray, free
 
    (LVO bias -390)
 
@@ -2770,19 +2872,51 @@ cclib.library/realloc                                    cclib.library/realloc
 	Registers: a0=ptr, d0=size
 
    FUNCTION
-	Changes the size of a block previously obtained from malloc, calloc, or realloc. Contents are preserved up to the smaller of the old and new sizes. A new block is allocated and the old one freed; the address may change. Passing NULL is equivalent to malloc(size); passing size 0 frees ptr and returns NULL.
+	Changes the size of a block previously obtained from malloc, calloc, or realloc. Contents are preserved up to the smaller of the old and new sizes. The block stays where it is if the new size fits and at least half of the block remains in use. Otherwise a new block is allocated and the old one freed, so the address may change. Passing NULL is equivalent to malloc(size); passing size 0 frees ptr and returns NULL. A pointer that is not a live block, and a damaged block or one that was written past its end, set errno to EINVAL and panic.
 
    INPUTS
 	APTR ptr - existing block, or NULL for a fresh allocation.
-	ULONG size - new minimum payload size (8-byte rounded).
+	ULONG size - new size in bytes.
 
    RESULT
 	APTR - pointer to resized block, or NULL on failure (original block left intact when allocation fails).
 
    SEE ALSO
-	malloc, calloc, free, malloc_size
+	malloc, calloc, reallocarray, free, malloc_size
 
    (LVO bias -396)
+
+cclib.library/reallocarray                          cclib.library/reallocarray
+   NAME
+	reallocarray -- resize an array in the heap
+
+   SYNOPSIS
+	APTR reallocarray(APTR ptr, ULONG nelem, ULONG elsize);
+
+	Registers: a0=ptr, d0=nelem, d1=elsize
+
+   FUNCTION
+	Like realloc(ptr, nelem * elsize), but fails if the product does not
+	fit into 32 bits. realloc() would get the small number that is left
+	of it and return a block that is too short.
+
+   INPUTS
+	ptr - existing block, or NULL for a new one
+	nelem - number of elements
+	elsize - size of one element in bytes
+
+   RESULT
+	The block, whose address may have changed. NULL with errno ENOMEM if
+	the product is too large or there is no memory; ptr is still valid
+	then. If the product is 0, ptr is freed and the result is NULL.
+
+   NOTES
+	The new elements are not set to 0.
+
+   SEE ALSO
+	realloc, calloc, free
+
+   (LVO bias -1452)
 
 cclib.library/free                                          cclib.library/free
    NAME
@@ -2794,7 +2928,21 @@ cclib.library/free                                          cclib.library/free
 	Registers: a0=ptr
 
    FUNCTION
-	Returns a block allocated by malloc, calloc, or realloc to the session pool. The pointer is adjusted back to the internal header and returned with FreePooled. The time this takes does not depend on the number of blocks. Any thread of the program may free the block. NULL is ignored. A pointer heap_alloc returned from a be_free donation is dropped and is not FreePooled. A pointer that is neither a live pool block nor that donation sets errno to EINVAL and panics.
+	Frees a block of malloc, calloc, realloc and the other functions that
+	allocate from the heap. NULL is ignored. Any thread of the program
+	may free the block. The time this takes does not depend on the number
+	of blocks.
+
+	The block is checked first. An address the heap does not know, a
+	block that has been freed before, one that was written past its end
+	and one with a damaged header set errno to EINVAL and panic; nothing
+	is freed then. A good block is filled with a pattern and held back
+	for a while, see HEAP in --background--. If the block that has to
+	make room for it was written to in the meantime, that is a panic too,
+	with the address of the older block.
+
+	A pointer heap_alloc returned from a be_free donation is dropped and
+	is not FreePooled.
 
    INPUTS
 	APTR ptr - payload pointer from malloc family.
@@ -2806,7 +2954,7 @@ cclib.library/free                                          cclib.library/free
 	Do not free pointers returned by remv_head and friends until you have finished using the detached node; free the node pointer, not only the data pointer.
 
    SEE ALSO
-	malloc, calloc, realloc, heap_free
+	malloc, calloc, realloc, reallocarray, heap_free
 
    (LVO bias -402)
 
@@ -2847,13 +2995,17 @@ cclib.library/malloc_size                            cclib.library/malloc_size
 	Registers: a0=ptr
 
    FUNCTION
-	Returns the size in bytes of the payload region for a pointer obtained from malloc, calloc, realloc, or heap_alloc. The stored size is the value rounded up to eight bytes at allocation time, which may be larger than the size originally requested.
+	Returns the size of a block from malloc, calloc, realloc or
+	heap_alloc. It is exactly the size that was asked for: the bytes
+	behind it are the guard and must not be used. Earlier versions
+	reported the size rounded up to a multiple of eight. A donation of
+	be_free is still rounded.
 
    INPUTS
 	APTR ptr - payload pointer from the malloc family.
 
    RESULT
-	ULONG - rounded payload size, or 0 if ptr is NULL. Any other pointer that is not a heap block sets EINVAL and panics.
+	ULONG - size in bytes, or 0 if ptr is NULL. Any other pointer that is not a heap block, and a damaged block, sets EINVAL and panics.
 
    SEE ALSO
 	malloc, calloc, realloc, heap_alloc
@@ -2868,7 +3020,7 @@ cclib.library/freeall                                    cclib.library/freeall
 	void freeall(void);
 
    FUNCTION
-	Calls closeall, then _freall to return every pooled _alloc block to the session pool, resets the heap anchors, and clears the descriptor and StreamFiles tables. This affects all threads of the program. closeall runs even if the caller forgot it, so DOS handles are closed before the lists are dropped. DeletePool is left to ClearSTDIO.
+	Calls closeall, then _freall to free every heap block, and resets the heap anchors. This affects all threads of the program. closeall runs even if the caller forgot it, so DOS handles are closed before the memory is released. New memory can be allocated afterwards.
 
    INPUTS
 	None.
@@ -3405,7 +3557,7 @@ cclib.library/ltoa                                          cclib.library/ltoa
 	Registers: d0=n, a0=s
 
    FUNCTION
-	Writes a signed decimal representation of n into the caller-supplied buffer s as a NUL-terminated string. Handles 0x80000000 explicitly. The buffer must be large enough for the sign, up to ten digits, and the terminator (typically 12 bytes).
+	Writes a signed decimal representation of n into the caller-supplied buffer s as a NUL-terminated string. The most negative LONG works too. The buffer must be large enough for the sign, up to ten digits, and the terminator (typically 12 bytes). If s is the start of a heap block that is too small for this number, the function panics and writes nothing. NULL sets errno to EINVAL.
 
    INPUTS
 	LONG n - value to convert.
@@ -3429,7 +3581,7 @@ cclib.library/stoa                                          cclib.library/stoa
 	Registers: d0=n, a0=s
 
    FUNCTION
-	Converts a short integer n to a decimal string in the caller-supplied buffer s by casting to LONG and calling ltoa. Buffer sizing matches ltoa.
+	Converts the low 16 bits of n to a decimal string in the caller-supplied buffer s, in the same way as ltoa. At most 7 bytes are written.
 
    INPUTS
 	LONG n - short value passed as LONG in the LVO.
@@ -3689,7 +3841,7 @@ cclib.library/memccpy                                    cclib.library/memccpy
 	Registers: a0=dst, a1=src, d0=c, d1=n
 
    FUNCTION
-	Copies bytes from src to dst up to n bytes or until a byte equal to c (low eight bits) is copied from src, whichever comes first. Returns a pointer to the byte in dst after the copied stop character, or NULL if c was not found within n bytes.
+	Copies bytes from src to dst up to n bytes or until a byte equal to c (low eight bits) is copied from src, whichever comes first. Returns a pointer to the byte in dst after the copied stop character, or NULL if c was not found within n bytes. If dst or src is the start of a heap block, copying stops at its end: if c comes before that, n may be larger than the block; otherwise the function panics.
 
    INPUTS
 	APTR dst - destination.
@@ -3715,7 +3867,7 @@ cclib.library/memchr                                      cclib.library/memchr
 	Registers: a0=b, d0=c, d1=n
 
    FUNCTION
-	Scans the first n bytes of b for the first occurrence of c (low eight bits). Returns a pointer to the matching byte or NULL if c does not appear in the range.
+	Scans the first n bytes of b for the first occurrence of c (low eight bits). Returns a pointer to the matching byte or NULL if c does not appear in the range. If b is the start of a heap block, the search ends with the block: a match inside it is found whatever n is, and without one an n larger than the block panics.
 
    INPUTS
 	APTR b - buffer to search.
@@ -4024,7 +4176,7 @@ cclib.library/strcat                                      cclib.library/strcat
 	Registers: a0=dst, a1=src
 
    FUNCTION
-	Appends the NUL-terminated string src to the end of dst. Finds the existing NUL in dst, then copies src with utility.library/Strncpy (V47) using ULONG_MAX as the size. dst must already contain a valid NUL-terminated string with enough allocated space for the combined result plus a terminating NUL.
+	Appends the NUL-terminated string src to the end of dst. Finds the existing NUL in dst, then copies src and its NUL behind it. dst must already contain a valid NUL-terminated string with enough allocated space for the combined result plus a terminating NUL. If dst is the start of a heap block that is too small, the function panics and copies nothing.
 
    INPUTS
 	dst - destination buffer containing an existing string
@@ -4032,9 +4184,6 @@ cclib.library/strcat                                      cclib.library/strcat
 
    RESULT
 	dst (pointer to the combined string).
-
-   NOTES
-	Requires utility.library V47+.
 
    SEE ALSO
 	strcpy, strncat, strlen
@@ -4128,7 +4277,7 @@ cclib.library/strcpy                                      cclib.library/strcpy
 	Registers: a0=dst, a1=src
 
    FUNCTION
-	Copies bytes from the NUL-terminated string src into dst, including the terminating NUL. Implemented with utility.library/Strncpy (V47) using ULONG_MAX as the buffer size, matching unbounded C strcpy. dst must be large enough to hold the full source string plus its terminator.
+	Copies bytes from the NUL-terminated string src into dst, including the terminating NUL. dst must be large enough to hold the full source string plus its terminator. If it is the start of a heap block that is too small, the function panics and copies nothing.
 
    INPUTS
 	dst - destination buffer
@@ -4136,9 +4285,6 @@ cclib.library/strcpy                                      cclib.library/strcpy
 
    RESULT
 	dst (pointer to the copied string).
-
-   NOTES
-	Requires utility.library V47+. Strncpy's return (end pointer) is discarded; the LVO always returns dst.
 
    SEE ALSO
 	strncpy, strcat, bcpl_strcpy
@@ -4183,7 +4329,9 @@ cclib.library/stpcpy                                      cclib.library/stpcpy
 	Registers: a0=dst, a1=src
 
    FUNCTION
-	Copies src with its NUL to dst, like strcpy().
+	Copies src with its NUL to dst, like strcpy(). If dst is the start of
+	a heap block that is too small, the function panics and copies
+	nothing.
 
    INPUTS
 	dst - destination buffer
@@ -4331,7 +4479,7 @@ cclib.library/strncat                                    cclib.library/strncat
 	Registers: a0=dst, a1=src, d0=n
 
    FUNCTION
-	Appends at most n bytes from src to the end of dst, then writes a terminating NUL. If src is shorter than n bytes, copying stops at the NUL in src. dst must already contain a NUL-terminated string with room for the appended bytes and a new terminator.
+	Appends at most n bytes from src to the end of dst, then writes a terminating NUL. If src is shorter than n bytes, copying stops at the NUL in src. dst must already contain a NUL-terminated string with room for the appended bytes and a new terminator. If dst is the start of a heap block that cannot hold the result, the function panics and copies nothing.
 
    INPUTS
 	dst - destination buffer with existing string
@@ -4778,7 +4926,7 @@ cclib.library/bcpl_strcpy                            cclib.library/bcpl_strcpy
 	Registers: a0=dst, a1=src
 
    FUNCTION
-	Copies a BCPL-style string referenced by BPTR src into the C buffer dst. BADDR(src) points at a length byte followed by that many characters (no separate NUL in the BCPL string). A terminating NUL is always written in dst after the copied characters.
+	Copies a BCPL-style string referenced by BPTR src into the C buffer dst. BADDR(src) points at a length byte followed by that many characters (no separate NUL in the BCPL string). A terminating NUL is always written in dst after the copied characters. If dst is the start of a heap block that is too small, the function panics and copies nothing.
 
 	When src is NULL, dst receives an empty C string.
 
@@ -5557,7 +5705,7 @@ cclib.library/vsprintf                                  cclib.library/vsprintf
 	Registers: a0=s, a1=format, a2=args
 
    FUNCTION
-	Formats into the buffer s according to format using the RawDoFmt args array. A terminating NUL is always written. The buffer must be large enough for the expanded result.
+	Formats into the buffer s according to format using the RawDoFmt args array. A terminating NUL is always written. The buffer must be large enough for the expanded result; see the notes of sprintf.
 
    INPUTS
 	s - destination character buffer
@@ -5568,7 +5716,7 @@ cclib.library/vsprintf                                  cclib.library/vsprintf
 	Number of characters written (excluding NUL), or -1 on error.
 
    SEE ALSO
-	sprintf, vprintf, vfprintf, snprintf, vsnprintf
+	sprintf, vprintf, vfprintf, snprintf, vsnprintf, vasprintf
 
    (LVO bias -750)
 
@@ -5586,6 +5734,10 @@ cclib.library/vsnprintf                                cclib.library/vsnprintf
 	and always NUL-terminates when n > 0. Uses the CClib formatter
 	(same %e/%f/%g and APTR-arg rules as sprintf). Returns the
 	would-be length excluding NUL even if truncated (C99).
+
+	If s is the start of a heap block smaller than n and the text does
+	not fit into the block, output stops there and the function panics
+	and returns -1. A larger n is tolerated if the text fits.
 
 	snprintf is the SFD ==varargs alias of this LVO (same bias): a
 	SAS tagcall / stub packs the C varargs stack into a2 the same
@@ -5605,7 +5757,7 @@ cclib.library/vsnprintf                                cclib.library/vsnprintf
 	Does not call utility.library VSNPrintf.
 
    SEE ALSO
-	snprintf, vsprintf, sprintf
+	snprintf, vsprintf, sprintf, vasprintf
 
    (LVO bias -996)
 
@@ -5625,9 +5777,68 @@ cclib.library/snprintf                                  cclib.library/snprintf
 	Use vsnprintf when you already have an APTR arg array.
 
    SEE ALSO
-	vsnprintf, sprintf
+	vsnprintf, sprintf, asprintf
 
    (LVO bias -996, ==varargs alias)
+
+cclib.library/vasprintf                                cclib.library/vasprintf
+   NAME
+	vasprintf -- formatted output to a new string via arg array
+
+   SYNOPSIS
+	LONG vasprintf(STRPTR *strp, STRPTR format, APTR args);
+
+	Registers: a0=strp, a1=format, a2=args
+
+   FUNCTION
+	Like vsprintf(), but allocates a block with malloc() that is just
+	large enough for the text and its NUL and stores the address in
+	*strp. Release it with free().
+
+	The arguments are read twice, first to measure the text. No other
+	thread may change the strings among them during the call. A %n is
+	stored twice, with the same value.
+
+   INPUTS
+	strp - address of the variable for the string
+	format - printf-style format string
+	args - APTR array of format arguments
+
+   RESULT
+	Number of characters (excluding NUL), or -1 with errno EINVAL or
+	ENOMEM. *strp is NULL after an error.
+
+   SEE ALSO
+	asprintf, vsnprintf, malloc, free
+
+   (LVO bias -1458)
+
+cclib.library/asprintf                                  cclib.library/asprintf
+   NAME
+	asprintf -- formatted output to a new string (varargs)
+
+   SYNOPSIS
+	LONG asprintf(STRPTR *strp, STRPTR format, ...);
+
+	Same LVO bias as vasprintf (-1458). Registers match vasprintf;
+	a2 receives a pointer to the first stack vararg.
+
+   FUNCTION
+	Varargs form of vasprintf (SFD ==varargs). See there.
+
+   EXAMPLE
+	char *name;
+
+	if (asprintf(&name, "T:%s.%ld", base, number) >= 0)
+	{
+		...
+		free(name);
+	}
+
+   SEE ALSO
+	vasprintf, snprintf, free
+
+   (LVO bias -1458, ==varargs alias)
 
 cclib.library/fgetpos                                    cclib.library/fgetpos
    NAME

@@ -322,3 +322,8 @@ _LVOtowupper equ -1422
 ** Companion flow control (private)
 _LVOCheckBreak equ -1428
 _LVOSignalBreak equ -1434
+_LVOSetPanicMode equ -1440
+_LVOGetPanicMode equ -1446
+** Memory (array with overflow check, formatted text in a new block)
+_LVOreallocarray equ -1452
+_LVOvasprintf equ -1458

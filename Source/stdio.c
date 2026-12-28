@@ -149,7 +149,7 @@ static void cc_drop_ahead_fp(cc_task_UserData *ud, cc_FILE *fp)
 	if (fp->_buff != NULL && fp->_bp < fp->_bend)
 	{
 		len = (LONG)(fp->_bend - fp->_bp);
-		(void)cc_seek_fd(ud, fp->_unit, -len, (ULONG)CC_SEEK_CUR, 1L);
+		(void)cc_seek_fd(ud, fp->_unit, -len, (ULONG)CC_SEEK_CUR, (STRPTR)NULL);
 		fp->_bp = fp->_buff;
 		fp->_bend = fp->_buff;
 	}
@@ -174,7 +174,7 @@ static LONG cc_fflush_fp(cc_task_UserData *ud, cc_FILE *fp)
 	}
 
 	len = (LONG)(fp->_bp - fp->_buff);
-	n = cc_write_fd(ud, fp->_unit, (APTR)fp->_buff, len, 1L);
+	n = cc_write_fd(ud, fp->_unit, (APTR)fp->_buff, len, (STRPTR)NULL);
 	fp->_bp = fp->_buff;
 	fp->_bend = fp->_buff;
 	fp->_flags &= ~CC_DIRTY;
@@ -307,7 +307,7 @@ static ULONG cc_fwrite_bytes(cc_task_UserData *ud, cc_FILE *fp, UBYTE *src, ULON
 		if (fp->_bp == fp->_buff && remaining >= (ULONG)fp->_buflen)
 		{
 			n = cc_write_fd(ud, fp->_unit, (APTR)(src + done),
-				(LONG)remaining, 1L);
+				(LONG)remaining, (STRPTR)NULL);
 			if (n <= 0L)
 			{
 				fp->_flags |= CC_IOERR;
@@ -342,7 +342,7 @@ static ULONG cc_fwrite_bytes(cc_task_UserData *ud, cc_FILE *fp, UBYTE *src, ULON
 		if (cc_buf_has_nl((char *)(src + done - (ULONG)chunk), chunk))
 		{
 			if (tty < 0L)
-				tty = cc_isatty_fd(ud, fp->_unit, 1L);
+				tty = cc_isatty_fd(ud, fp->_unit, (STRPTR)NULL);
 			if (tty)
 			{
 				if (cc_fflush_fp(ud, fp) == (LONG)CC_EOF)
@@ -361,7 +361,7 @@ static LONG cc_fill_fp(cc_task_UserData *ud, cc_FILE *fp)
 {
 	LONG n;
 
-	n = cc_read_fd(ud, fp->_unit, (APTR)fp->_buff, (LONG)fp->_buflen, 1L);
+	n = cc_read_fd(ud, fp->_unit, (APTR)fp->_buff, (LONG)fp->_buflen, (STRPTR)NULL);
 	fp->_bp = fp->_buff;
 	fp->_bend = fp->_buff;
 	if (n <= 0L)
@@ -416,7 +416,7 @@ static ULONG cc_fread_bytes(cc_task_UserData *ud, cc_FILE *fp, UBYTE *dst,
 		if (remaining >= (ULONG)fp->_buflen)
 		{
 			n = cc_read_fd(ud, fp->_unit, (APTR)(dst + got),
-				(LONG)remaining, 1L);
+				(LONG)remaining, (STRPTR)NULL);
 			if (n <= 0L)
 			{
 				fp->_flags |= CC_EOFBIT;
@@ -442,7 +442,7 @@ void __ASM__ __SAVE_DS__ getbuff(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"getbuff", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return;
 	cc_getbuff_fp(fp);
@@ -496,13 +496,16 @@ LONG __ASM__ __SAVE_DS__ setvbuf(
 	LONG rc;
 
 	cc_check_break();
-	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
-	if (fp == (cc_FILE *)NULL)
-		return -1L;
 	/* Larger is allowed and works; only CC_VBUF_MAX of it is used. */
 	if (size > CC_VBUF_MAX)
 		size = CC_VBUF_MAX;
+	if (buf != (STRPTR)NULL && mode != CC_IONBF
+	    && !cc_buf_arg((STRPTR)"setvbuf", (APTR)buf, size))
+		return -1L;
+	ud = cc_get_ud();
+	fp = cc_file_enter((STRPTR)"setvbuf", ud, stream);
+	if (fp == (cc_FILE *)NULL)
+		return -1L;
 	rc = cc_setvbuf_fp(ud, fp, buf, mode, size);
 	cc_file_leave(ud, fp);
 	return rc;
@@ -526,12 +529,13 @@ LONG __ASM__ __SAVE_DS__ fflush(
 		if (ud->late_panic)
 		{
 			ud->late_panic = 0;
-			cc_panic(20L);
+			cc_panic((STRPTR)"fflush", (APTR)NULL,
+				(STRPTR)"the descriptor of a stream was closed");
 		}
 		return rc;
 	}
 
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fflush", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 	rc = cc_fflush_fp(ud, fp);
@@ -551,7 +555,7 @@ APTR __ASM__ __SAVE_DS__ fdopen(
 	cc_check_break();
 
 	ud = cc_get_ud();
-	desc = cc_fd_enter(ud, fd, 0L);
+	desc = cc_fd_enter(ud, fd, (STRPTR)"fdopen");
 	if (desc == (cc_FileDesc *)NULL)
 		return (APTR)NULL;
 
@@ -591,7 +595,7 @@ APTR __ASM__ __SAVE_DS__ fopen(
 	cc_unlock(ud);
 	if (fp == (cc_FILE *)NULL)
 	{
-		(void)cc_close_fd(ud, fd, 1L);
+		(void)cc_close_fd(ud, fd, (STRPTR)NULL);
 		cc_set_errno(CC_ENOMEM);
 	}
 	return (APTR)fp;
@@ -604,7 +608,7 @@ static LONG cc_detach_fp(cc_task_UserData *ud, cc_FILE *fp)
 
 	rc = cc_fflush_fp(ud, fp);
 	/* -1: a freopen() failed and there is nothing to close. */
-	if (fp->_unit != -1L && cc_close_fd(ud, fp->_unit, 1L) != 0L)
+	if (fp->_unit != -1L && cc_close_fd(ud, fp->_unit, (STRPTR)NULL) != 0L)
 		rc = -1L;
 	fp->_unit = -1L;
 	cc_freebuff_fp(fp);
@@ -690,7 +694,7 @@ cc_close_all(cc_task_UserData *ud)
 			fd = (LONG)((slot->gen << 8) | (ULONG)i);
 		cc_unlock(ud);
 		if (fd != -1L)
-			(void)cc_close_fd(ud, fd, 1L);
+			(void)cc_close_fd(ud, fd, (STRPTR)NULL);
 	}
 	ud->late_panic = 0;
 }
@@ -713,7 +717,7 @@ APTR __ASM__ __SAVE_DS__ freopen(
 		return NULL;
 	}
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"freopen", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return NULL;
 
@@ -743,7 +747,7 @@ LONG __ASM__ __SAVE_DS__ fclose(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fclose", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return -1L;
 	rc = cc_fclose_fp(ud, fp);
@@ -793,7 +797,7 @@ cc_putc_fp(cc_task_UserData *ud, cc_FILE *fp, LONG c)
 
 	/* Unbuffered: flush every character.  Interactive: every line. */
 	if (fp->_buflen <= 1
-	    || ((char)c == '\n' && cc_isatty_fd(ud, fp->_unit, 1L)))
+	    || ((char)c == '\n' && cc_isatty_fd(ud, fp->_unit, (STRPTR)NULL)))
 	{
 		if (cc_fflush_fp(ud, fp) == (LONG)CC_EOF)
 			return (LONG)CC_EOF;
@@ -811,7 +815,7 @@ LONG __ASM__ __SAVE_DS__ getc(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"getc", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 	c = cc_getc_fp(ud, fp);
@@ -828,7 +832,7 @@ LONG __ASM__ __SAVE_DS__ putc(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"putc", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 	c = cc_putc_fp(ud, fp, c);
@@ -908,7 +912,7 @@ LONG __ASM__ __SAVE_DS__ ungetc(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"ungetc", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 
@@ -927,7 +931,7 @@ LONG __ASM__ __SAVE_DS__ putw(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"putw", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 	rc = (LONG)(w & 0xFFFFUL);
@@ -948,7 +952,7 @@ LONG __ASM__ __SAVE_DS__ getw(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"getw", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 	lo = (LONG)CC_EOF;
@@ -966,7 +970,7 @@ LONG __ASM__ __SAVE_DS__ puts(
 {
 	cc_task_UserData *ud;
 	cc_FILE *fp;
-	ULONG n;
+	LONG n;
 	LONG rc;
 
 	cc_check_break();
@@ -974,17 +978,15 @@ LONG __ASM__ __SAVE_DS__ puts(
 	fp = cc_std_stream(ud, CC_STD_OUT);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
-	if (!cc_str_arg(s))
+	n = cc_str_len((STRPTR)"puts", s);
+	if (n < 0L)
 		return (LONG)CC_EOF;
-	fp = cc_file_enter(ud, (APTR)fp);
+	fp = cc_file_enter((STRPTR)"puts", ud, (APTR)fp);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 
-	n = 0UL;
-	while (s[n] != '\0')
-		n++;
 	rc = 1L;
-	if (cc_fwrite_bytes(ud, fp, (UBYTE *)s, n) != n
+	if (cc_fwrite_bytes(ud, fp, (UBYTE *)s, (ULONG)n) != (ULONG)n
 	    || cc_putc_fp(ud, fp, (LONG)'\n') == (LONG)CC_EOF)
 		rc = (LONG)CC_EOF;
 	cc_file_leave(ud, fp);
@@ -1027,10 +1029,10 @@ ULONG __ASM__ __SAVE_DS__ fwrite(
 		cc_set_errno(CC_EINVAL);
 		return 0UL;
 	}
-	if (!cc_buf_mapped(ptr, total))
+	if (!cc_buf_mapped((STRPTR)"fwrite", ptr, total))
 		return 0UL;
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fwrite", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return 0UL;
 
@@ -1064,10 +1066,10 @@ ULONG __ASM__ __SAVE_DS__ fread(
 		cc_set_errno(CC_EINVAL);
 		return 0UL;
 	}
-	if (!cc_buf_mapped(ptr, total))
+	if (!cc_buf_mapped((STRPTR)"fread", ptr, total))
 		return 0UL;
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fread", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return 0UL;
 
@@ -1101,9 +1103,9 @@ void __ASM__ __SAVE_DS__ perror(
 	fp = cc_std_stream(ud, CC_STD_ERR);
 	if (fp == (cc_FILE *)NULL)
 		return;
-	if (s != (STRPTR)NULL && !cc_str_mapped(s))
+	if (s != (STRPTR)NULL && !cc_str_arg((STRPTR)"perror", s))
 		return;
-	fp = cc_file_enter(ud, (APTR)fp);
+	fp = cc_file_enter((STRPTR)"perror", ud, (APTR)fp);
 	if (fp == (cc_FILE *)NULL)
 		return;
 
@@ -1129,7 +1131,7 @@ LONG __ASM__ __SAVE_DS__ fseek(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fseek", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return -1L;
 
@@ -1139,7 +1141,7 @@ LONG __ASM__ __SAVE_DS__ fseek(
 		fp->_bp = fp->_buff;
 		fp->_bend = fp->_buff;
 		fp->_flags &= ~(CC_EOFBIT | CC_DIRTY);
-		pos = cc_seek_fd(ud, fp->_unit, offset, (ULONG)whence, 1L);
+		pos = cc_seek_fd(ud, fp->_unit, offset, (ULONG)whence, (STRPTR)NULL);
 	}
 	cc_file_leave(ud, fp);
 	return pos < 0L ? -1L : 0L;
@@ -1154,11 +1156,11 @@ LONG __ASM__ __SAVE_DS__ ftell(
 
 	cc_check_break();
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"ftell", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return -1L;
 
-	pos = cc_seek_fd(ud, fp->_unit, 0L, (ULONG)CC_SEEK_CUR, 1L);
+	pos = cc_seek_fd(ud, fp->_unit, 0L, (ULONG)CC_SEEK_CUR, (STRPTR)NULL);
 	if (pos >= 0L)
 	{
 		if (fp->_flags & CC_DIRTY)
@@ -1182,6 +1184,8 @@ LONG __ASM__ __SAVE_DS__ fgetpos(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
+	if (!cc_buf_mapped((STRPTR)"fgetpos", pos, sizeof(LONG)))
+		return -1L;
 	p = ftell(stream);
 	if (p < 0L)
 		return -1L;
@@ -1199,6 +1203,8 @@ LONG __ASM__ __SAVE_DS__ fsetpos(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
+	if (!cc_buf_mapped((STRPTR)"fsetpos", pos, sizeof(LONG)))
+		return -1L;
 	return fseek(stream, *(LONG *)pos, CC_SEEK_SET);
 }
 
@@ -1269,10 +1275,10 @@ STRPTR __ASM__ __SAVE_DS__ fgets(
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
-	if (!cc_buf_mapped((APTR)s, (ULONG)n))
+	if (!cc_buf_mapped((STRPTR)"fgets", (APTR)s, (ULONG)n))
 		return (STRPTR)NULL;
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fgets", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (STRPTR)NULL;
 	res = cc_fgets_fp(ud, fp, s, n);
@@ -1288,6 +1294,7 @@ STRPTR __ASM__ __SAVE_DS__ gets(
 	STRPTR p;
 	LONG c;
 	LONG bad;
+	ULONG room;
 
 	cc_check_break();
 	if (s == (STRPTR)NULL)
@@ -1295,18 +1302,22 @@ STRPTR __ASM__ __SAVE_DS__ gets(
 		cc_set_errno(CC_EINVAL);
 		return (STRPTR)NULL;
 	}
+	if (!cc_buf_mapped((STRPTR)"gets", (APTR)s, 1UL))
+		return (STRPTR)NULL;
+	room = cc_block_room((APTR)s);
 	ud = cc_get_ud();
 	fp = cc_std_stream(ud, CC_STD_IN);
 	if (fp == (cc_FILE *)NULL)
 		return (STRPTR)NULL;
-	fp = cc_file_enter(ud, (APTR)fp);
+	fp = cc_file_enter((STRPTR)"gets", ud, (APTR)fp);
 	if (fp == (cc_FILE *)NULL)
 		return (STRPTR)NULL;
 
 	/*
-	 * gets() is not told how large s is, so nothing here can stop a line
-	 * that is longer than the buffer.  All that can be caught is running
-	 * off the end of memory; look once per 4 KB page.
+	 * gets() is not told how large s is.  If it is the start of a heap
+	 * block we know; for a buffer elsewhere nothing here can stop a line
+	 * that is too long.  All that can be caught then is running off the
+	 * end of memory; look once per 4 KB page.
 	 */
 	bad = 0L;
 	p = s;
@@ -1323,16 +1334,24 @@ STRPTR __ASM__ __SAVE_DS__ gets(
 		c = cc_getc_fp(ud, fp);
 		if (c == (LONG)CC_EOF || c == (LONG)'\n')
 			break;
+		if ((ULONG)(p - s) + 1UL >= room)
+		{
+			(void)cc_ungetc_fp(fp, c);
+			bad = 2L;
+			break;
+		}
 		*p++ = (char)c;
 	}
-	if (!bad)
+	if (bad != 1L)
 		*p = '\0';
 	cc_file_leave(ud, fp);
 
 	if (bad)
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
+		cc_panic((STRPTR)"gets", (APTR)s, (STRPTR)(bad == 2L
+			? "the line does not fit into this block"
+			: "the buffer runs out of memory"));
 		return (STRPTR)NULL;
 	}
 	if (c == (LONG)CC_EOF && p == s)
@@ -1346,7 +1365,7 @@ LONG __ASM__ __SAVE_DS__ fputs(
 {
 	cc_task_UserData *ud;
 	cc_FILE *fp;
-	ULONG n;
+	LONG n;
 	ULONG wrote;
 	cc_check_break();
 
@@ -1355,19 +1374,17 @@ LONG __ASM__ __SAVE_DS__ fputs(
 		cc_set_errno(CC_EINVAL);
 		return (LONG)CC_EOF;
 	}
-	if (!cc_str_mapped(s))
+	n = cc_str_len((STRPTR)"fputs", s);
+	if (n < 0L)
 		return (LONG)CC_EOF;
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"fputs", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return (LONG)CC_EOF;
 
-	n = 0UL;
-	while (s[n] != '\0')
-		n++;
-	wrote = cc_fwrite_bytes(ud, fp, (UBYTE *)s, n);
+	wrote = cc_fwrite_bytes(ud, fp, (UBYTE *)s, (ULONG)n);
 	cc_file_leave(ud, fp);
-	if (wrote != n)
+	if (wrote != (ULONG)n)
 		return (LONG)CC_EOF;
 	return n > 0UL ? (LONG)n : 1L;
 }
@@ -1536,6 +1553,8 @@ STRPTR __ASM__ __SAVE_DS__ tmpnam(
 	else
 		dest = fallback;
 
+	if (!cc_buf_arg((STRPTR)"tmpnam", (APTR)dest, 11UL))
+		return (STRPTR)NULL;
 	strcpy(dest, (STRPTR)"T:ccXXXXXX");
 	mktemp(dest);
 	if (ud != NULL)
@@ -1602,8 +1621,10 @@ LONG __ASM__ __SAVE_DS__ getdelim(
 	buf = *lpp;
 	cap = (buf == (char *)NULL) ? 0UL : *np;
 	len = 0UL;
+	if (!cc_buf_arg((STRPTR)"getdelim", (APTR)buf, cap))
+		return -1L;
 	ud = cc_get_ud();
-	fp = cc_file_enter(ud, stream);
+	fp = cc_file_enter((STRPTR)"getdelim", ud, stream);
 	if (fp == (cc_FILE *)NULL)
 		return -1L;
 
@@ -1626,7 +1647,7 @@ LONG __ASM__ __SAVE_DS__ getdelim(
 			cap = ncap;
 			*lpp = buf;
 			*np = cap;
-			fp = cc_file_enter(ud, stream);
+			fp = cc_file_enter((STRPTR)"getdelim", ud, stream);
 			if (fp == (cc_FILE *)NULL)
 				return -1L;
 		}

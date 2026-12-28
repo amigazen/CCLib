@@ -11,6 +11,23 @@
 #include "private/cc_internal.h"
 #include "cclib_funcs.h"
 
+/*
+ * memchr() and memccpy() may stop before n bytes, and programs rely on it
+ * by passing a large n.  So a heap block that is smaller than n is an error
+ * only when the function gets to its end.  Returns n, or the size of the
+ * block if that is less.
+ */
+static LONG cc_mem_limit(APTR p, LONG n)
+{
+	ULONG room;
+
+	room = cc_block_room(p);
+	/* Freed blocks are refused by the caller's own check. */
+	if (room < CC_ROOM_FREED && room < (ULONG)n)
+		return (LONG)room;
+	return n;
+}
+
 LONG __ASM__ __SAVE_DS__ bcmp(
 	__REG__(a0, APTR b1),
 	__REG__(a1, APTR b2),
@@ -48,7 +65,7 @@ APTR __ASM__ __SAVE_DS__ memmove(
 	LONG i;
 
 	/* C89 memmove: overlap-safe; CopyMem when regions do not overlap. */
-	if (n > 0L && (!cc_buf_arg(dst, (ULONG)n) || !cc_buf_arg(src, (ULONG)n)))
+	if (n > 0L && (!cc_buf_arg((STRPTR)"memmove", dst, (ULONG)n) || !cc_buf_arg((STRPTR)"memmove", src, (ULONG)n)))
 		return dst;
 
 	s = (UBYTE *)src;
@@ -81,19 +98,31 @@ APTR __ASM__ __SAVE_DS__ memccpy(
 	UBYTE *d;
 	UBYTE *s;
 	UBYTE stop;
+	LONG lim;
 	LONG i;
 
-	if (n > 0L && (!cc_buf_arg(dst, (ULONG)n) || !cc_buf_arg(src, (ULONG)n)))
+	if (n <= 0L)
+		return (APTR)NULL;
+	if (dst == (APTR)NULL || src == (APTR)NULL)
+	{
+		cc_set_errno(CC_EINVAL);
+		return (APTR)NULL;
+	}
+	lim = cc_mem_limit(src, cc_mem_limit(dst, n));
+	if (!cc_buf_arg((STRPTR)"memccpy", dst, (ULONG)lim) || !cc_buf_arg((STRPTR)"memccpy", src, (ULONG)lim))
 		return (APTR)NULL;
 
 	d = (UBYTE *)dst;
 	s = (UBYTE *)src;
 	stop = (UBYTE)c;
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < lim; i++) {
 		d[i] = s[i];
-		if (s[i] == stop)
+		if (d[i] == stop)
 			return (APTR)(d + i + 1);
 	}
+	/* One of these reports the block that was too small. */
+	if (lim < n && cc_buf_arg((STRPTR)"memccpy", dst, (ULONG)n))
+		(void)cc_buf_arg((STRPTR)"memccpy", src, (ULONG)n);
 	return NULL;
 }
 
@@ -104,17 +133,25 @@ APTR __ASM__ __SAVE_DS__ memchr(
 {
 	UBYTE *p;
 	UBYTE ch;
+	LONG lim;
 	LONG i;
 
-	if (n > 0L && !cc_buf_arg(b, (ULONG)n))
+	if (n <= 0L)
+		return (APTR)NULL;
+	lim = n;
+	if (b != (APTR)NULL)
+		lim = cc_mem_limit(b, n);
+	if (!cc_buf_arg((STRPTR)"memchr", b, lim > 0L ? (ULONG)lim : (ULONG)n))
 		return (APTR)NULL;
 
 	p = (UBYTE *)b;
 	ch = (UBYTE)c;
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < lim; i++) {
 		if (p[i] == ch)
 			return (APTR)(p + i);
 	}
+	if (lim < n)
+		(void)cc_buf_arg((STRPTR)"memchr", b, (ULONG)n);
 	return NULL;
 }
 
@@ -129,7 +166,7 @@ LONG __ASM__ __SAVE_DS__ memcmp(
 	LONG c1;
 	LONG c2;
 
-	if (n > 0L && (!cc_buf_arg(b1, (ULONG)n) || !cc_buf_arg(b2, (ULONG)n)))
+	if (n > 0L && (!cc_buf_arg((STRPTR)"memcmp", b1, (ULONG)n) || !cc_buf_arg((STRPTR)"memcmp", b2, (ULONG)n)))
 		return 0L;
 
 	p1 = (UBYTE *)b1;
@@ -150,7 +187,7 @@ APTR __ASM__ __SAVE_DS__ memcpy(
 	__REG__(a1, APTR src),
 	__REG__(d0, LONG n))
 {
-	if (n > 0L && (!cc_buf_arg(dst, (ULONG)n) || !cc_buf_arg(src, (ULONG)n)))
+	if (n > 0L && (!cc_buf_arg((STRPTR)"memcpy", dst, (ULONG)n) || !cc_buf_arg((STRPTR)"memcpy", src, (ULONG)n)))
 		return dst;
 	if (n > 0 && dst != src) {
 		/* CopyMemQuick when src, dst, and size are all longword-aligned. */
@@ -181,8 +218,8 @@ APTR __ASM__ __SAVE_DS__ memmem(
 		cc_set_errno(CC_EINVAL);
 		return (APTR)NULL;
 	}
-	if ((hlen > 0L && !cc_buf_mapped(haystack, (ULONG)hlen))
-	    || (nlen > 0L && !cc_buf_mapped(needle, (ULONG)nlen)))
+	if ((hlen > 0L && !cc_buf_mapped((STRPTR)"memmem", haystack, (ULONG)hlen))
+	    || (nlen > 0L && !cc_buf_mapped((STRPTR)"memmem", needle, (ULONG)nlen)))
 		return (APTR)NULL;
 	if (nlen == 0L)
 		return haystack;
@@ -223,7 +260,7 @@ APTR __ASM__ __SAVE_DS__ memset(
 	 * BltClear is chip/blitter-only and needs graphics.library - not used
 	 * in general libc; call BltClear directly for large chip buffers.
 	 */
-	if (n > 0L && !cc_buf_arg(b, (ULONG)n))
+	if (n > 0L && !cc_buf_arg((STRPTR)"memset", b, (ULONG)n))
 		return b;
 
 	if (n <= 0L)
@@ -288,7 +325,7 @@ void __ASM__ __SAVE_DS__ memswap(
 	UBYTE tmp;
 	LONG i;
 
-	if (n > 0L && (!cc_buf_arg(b1, (ULONG)n) || !cc_buf_arg(b2, (ULONG)n)))
+	if (n > 0L && (!cc_buf_arg((STRPTR)"memswap", b1, (ULONG)n) || !cc_buf_arg((STRPTR)"memswap", b2, (ULONG)n)))
 		return;
 
 	p1 = (UBYTE *)b1;

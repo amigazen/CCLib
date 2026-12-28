@@ -24,6 +24,7 @@ OBJS = \
 	cc_util.o \
 	cc_cxutil.o \
 	cc_ieee_lvo.o \
+	cc_heap_lvo.o \
 	cc_ieee.o \
 	cc_locale.o \
 	support.o \
@@ -82,6 +83,9 @@ cc_cxutil.o: cc_cxutil.c private/cc_internal.h
 	Sc OBJNAME $@ $<
 
 cc_ieee_lvo.o: cc_ieee_lvo.asm
+	asm -u $<
+
+cc_heap_lvo.o: cc_heap_lvo.asm
 	asm -u $<
 
 cc_ieee.o: cc_ieee.c private/cc_internal.h private/cc_ieee.h

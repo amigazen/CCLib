@@ -575,6 +575,9 @@ _main(STRPTR aptr)
 	{
 		cc_trace_init();
 		ud->trace_dump = cc_trace_dump;
+		/* An older library has a session without this field. */
+		if (ud->ext == CC_UD_EXT)
+			ud->trace_addr = cc_trace_addr;
 		CC_CRT_DBG("cc_crt: calling main()\n");
 		rv = main((int)ud->_argc, ud->_argv);
 		CC_CRT_DBG("cc_crt: main() returned\n");
@@ -601,6 +604,7 @@ cc_terminate(LONG code)
 
 	if (cc_exiting)
 	{
+		cc_trace_clear();
 		if (DOSBase != (struct DosLibrary *)NULL)
 			cc_crt_exit(code);
 		return;
@@ -616,15 +620,16 @@ cc_terminate(LONG code)
 	if (_trapaddr != (void **)NULL)
 		*_trapaddr = _oldtrap;
 
-	cc_trace_clear();
-
 	if (CCLibBase != (struct Library *)NULL)
 	{
+		/* The leak report uses the tables of cc_trace.c. */
 		ClearSTDIO();
 		CloseLibrary(CCLibBase);
 		cc_reload_a4();
 		CCLibBase = (struct Library *)NULL;
 	}
+
+	cc_trace_clear();
 
 	if (cc_math_opened && MathIeeeDoubBasBase != (struct Library *)NULL)
 	{

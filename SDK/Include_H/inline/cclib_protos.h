@@ -849,5 +849,17 @@ wint_t __towlower(__reg("a6") void *, __reg("d0") wint_t c)="\tjsr\t-1416(a6)";
 wint_t __towupper(__reg("a6") void *, __reg("d0") wint_t c)="\tjsr\t-1422(a6)";
 #define towupper(c) __towupper(CCLibBase, (c))
 
+/* Memory (array with overflow check, formatted text in a new block) */
+void *__reallocarray(__reg("a6") void *, __reg("a0") void *ptr, __reg("d0") size_t nelem, __reg("d1") size_t elsize)="\tjsr\t-1452(a6)";
+#define reallocarray(ptr, nelem, elsize) __reallocarray(CCLibBase, (ptr), (nelem), (elsize))
+
+int __vasprintf(__reg("a6") void *, __reg("a0") char **strp, __reg("a1") CONST char *format, __reg("a2") va_list args)="\tjsr\t-1458(a6)";
+#define vasprintf(strp, format, args) __vasprintf(CCLibBase, (strp), (format), (args))
+
+#if !defined(NO_INLINE_STDARG) && (__STDC__ == 1L) && (__STDC_VERSION__ >= 199901L)
+int __asprintf(__reg("a6") void *, __reg("a0") char **strp, __reg("a1") CONST char *format, ...)="\tmove.l\ta2,-(a7)\n\tlea\t4(a7),a2\n\tjsr\t-1458(a6)\n\tmovea.l\t(a7)+,a2";
+#define asprintf(...) __asprintf(CCLibBase, __VA_ARGS__)
+#endif
+
 
 #endif /* INLINE_CCLIB_PROTOS_H */

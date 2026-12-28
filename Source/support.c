@@ -18,6 +18,7 @@
 #include <exec/memory.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
+#include <dos/var.h>
 #include <workbench/workbench.h>
 #include <workbench/startup.h>
 
@@ -79,7 +80,7 @@ static cc_FILE *cc_make_std_stream(
 	busy = (LONG)(root->tab->slot[want].desc != (cc_FileDesc *)NULL);
 	cc_unlock(ud);
 	if (busy)
-		(void)cc_close_fd(ud, want, 1L);
+		(void)cc_close_fd(ud, want, (STRPTR)NULL);
 
 	cc_lock(ud);
 	fp = cc_file_new(root);
@@ -103,6 +104,78 @@ static cc_FileDesc *cc_std_desc(cc_task_UserData *ud, cc_FILE *fp)
 	if (fp == (cc_FILE *)NULL || fp->_unit < 0L)
 		return (cc_FileDesc *)NULL;
 	return ud->root->tab->slot[CC_FD_SLOT(fp->_unit)].desc;
+}
+
+/*
+ * Settings for finding bugs, from the variable CCLIB (local or global):
+ *   leaks      report at the end what was not freed or is damaged
+ *   malloc=n   the nth allocation of the program fails
+ *   open=n     the nth file it opens cannot be opened
+ * in any order, separated by spaces or commas.  Anything else is ignored.
+ */
+static void cc_debug_init(cc_task_UserData *root, struct Task *task)
+{
+	static char *names[] = { "leaks", "malloc=", "open=" };
+	struct Process *pr;
+	char buf[80];
+	char *p;
+	char *w;
+	APTR win;
+	LONG ioerr;
+	LONG got;
+	LONG i;
+	LONG n;
+
+	if (task->tc_Node.ln_Type != NT_PROCESS
+	    || DOSBase == (struct DosLibrary *)NULL
+	    || ((struct Library *)DOSBase)->lib_Version < 36)
+		return;
+
+	/* ENV: may not be assigned; nobody wants a requester about that. */
+	pr = (struct Process *)task;
+	ioerr = IoErr();
+	win = pr->pr_WindowPtr;
+	pr->pr_WindowPtr = (APTR)-1L;
+	got = GetVar((STRPTR)"CCLIB", (STRPTR)buf, (LONG)sizeof(buf), 0L);
+	pr->pr_WindowPtr = win;
+	SetIoErr(ioerr);
+	if (got <= 0L)
+		return;
+
+	p = buf;
+	while (*p != '\0')
+	{
+		if (cc_is_space(*p) || *p == ',')
+		{
+			p++;
+			continue;
+		}
+		for (i = 0L; i < 3L; i++)
+		{
+			w = names[i];
+			n = 0L;
+			while (w[n] != '\0' && (p[n] | 0x20) == (w[n] | 0x20))
+				n++;
+			if (w[n] != '\0')
+				continue;
+			p += n;
+			n = 0L;
+			while (*p >= '0' && *p <= '9' && n < 100000000L)
+			{
+				n = n * 10L + (LONG)(*p - '0');
+				p++;
+			}
+			if (i == 0L)
+				root->tab->debug_leaks = 1L;
+			else if (i == 1L)
+				root->tab->fail_malloc = n;
+			else
+				root->tab->fail_open = n;
+			break;
+		}
+		while (*p != '\0' && *p != ',' && !cc_is_space(*p))
+			p++;
+	}
 }
 
 LONG __ASM__ __SAVE_DS__ SetSTDIO(void)
@@ -133,18 +206,8 @@ LONG __ASM__ __SAVE_DS__ SetSTDIO(void)
 
 	if (root == (cc_task_UserData *)NULL)
 	{
-		/* Per-program malloc pool (NDK 3.2R4 CreatePool). */
-		ud->heap_pool = CreatePool(MEMF_ANY, CC_HEAP_PUDDLE,
-			CC_HEAP_THRESH);
-		ud->tab = (cc_SessTab *)AllocMem(sizeof(cc_SessTab),
-			MEMF_CLEAR | MEMF_PUBLIC);
-		if (ud->heap_pool == (APTR)NULL
-		    || ud->tab == (cc_SessTab *)NULL)
+		if (!cc_heap_open(ud))
 		{
-			if (ud->heap_pool != (APTR)NULL)
-				DeletePool(ud->heap_pool);
-			if (ud->tab != (cc_SessTab *)NULL)
-				FreeMem(ud->tab, sizeof(cc_SessTab));
 			FreeMem(ud, sizeof(cc_task_UserData));
 			return 0;
 		}
@@ -214,9 +277,13 @@ LONG __ASM__ __SAVE_DS__ SetSTDIO(void)
 	ud->clearing = 0;
 	ud->panic_mode = 0; /* CC_PANIC_ABORT */
 	ud->panic_pad = 0;
+	ud->ext = CC_UD_EXT;
+	cc_stack_mark(ud, task);
 
 	cc_session_add(ud);
 	task->tc_UserData = (APTR)ud;
+	if (ud->root == ud)
+		cc_debug_init(ud, task);
 	return 1;
 }
 
@@ -313,9 +380,17 @@ static void cc_free_root(cc_task_UserData *ud)
 		FreeMem(d, sizeof(cc_DIR));
 	}
 
-	freeall();
-	DeletePool(root->heap_pool);
-	root->heap_pool = (APTR)NULL;
+	/*
+	 * The report comes behind everything the program has printed, but
+	 * while its console is still open.
+	 */
+	if (root->tab->debug_leaks)
+	{
+		(void)cc_flush_all(ud, 1L);
+		cc_heap_report(root);
+	}
+	cc_close_all(ud);
+	cc_heap_close(root);
 
 	for (i = 0L; i < CC_QUARANTINE; i++)
 	{
@@ -400,6 +475,7 @@ void __ASM__ __SAVE_DS__ ClearSTDIO(void)
 		root->errno_p = (int *)NULL;
 		root->blocksize = (LONG *)NULL;
 		root->trace_dump = (void (*)(void))NULL;
+		root->trace_addr = (void __stdargs (*)(APTR))NULL;
 	}
 
 	/* Drop locale before FreeMem(ud); no-op while locale stays "C". */
@@ -568,7 +644,7 @@ void __ASM__ __SAVE_DS__ cli_parse(
 	need = (LONG)((ULONG)(argc + 1) * sizeof(char *))
 	    + namelen + 1 + text;
 
-	store = (char *)_alloc(u, need, (LONG)(MEMF_CLEAR | MEMF_PUBLIC));
+	store = (char *)cc_heap_get(u, (ULONG)need, CC_BLK_OWN);
 	if (store == (char *)NULL)
 		return;
 
@@ -663,7 +739,7 @@ LONG __ASM__ __SAVE_DS__ wb_parse(
 			i++;
 		}
 
-		store = (char *)_alloc(u, need, (LONG)(MEMF_CLEAR | MEMF_PUBLIC));
+		store = (char *)cc_heap_get(u, (ULONG)need, CC_BLK_OWN);
 		if (store != (char *)NULL) {
 			argv = (char **)store;
 			dst = store + (ULONG)(argc + 1) * sizeof(char *);

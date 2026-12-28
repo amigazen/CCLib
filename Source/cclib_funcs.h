@@ -1034,4 +1034,17 @@ LONG __ASM__ __SAVE_DS__ SetPanicMode(
 
 LONG __ASM__ __SAVE_DS__ GetPanicMode(void);
 
+APTR __ASM__ __SAVE_DS__ reallocarray(
+	__REG__(a0, APTR ptr),
+	__REG__(d0, ULONG nelem),
+	__REG__(d1, ULONG elsize)
+);
+
+/* asprintf is SFD ==varargs at the same bias. */
+LONG __ASM__ __SAVE_DS__ vasprintf(
+	__REG__(a0, STRPTR *sp),
+	__REG__(a1, STRPTR format),
+	__REG__(a2, APTR args)
+);
+
 #endif /* CCLIB_FUNCS_H */

@@ -130,13 +130,14 @@ APTR __ASM__ __SAVE_DS__ readdir(
 	cc_check_break();
 
 	ud = cc_get_ud();
-	dir = cc_dir_from_list(ud, dirp);
+	dir = cc_dir_from_list((STRPTR)"readdir", ud, dirp);
 	if (dir == (cc_DIR *)NULL)
 		return (APTR)NULL;
 	if (dir->fib == (struct FileInfoBlock *)NULL)
 	{
 		cc_set_errno(CC_EBADF);
-		cc_panic(20L);
+		cc_panic((STRPTR)"readdir", dirp,
+			(STRPTR)"not an open DIR *");
 		return (APTR)NULL;
 	}
 
@@ -183,7 +184,7 @@ LONG __ASM__ __SAVE_DS__ closedir(
 	cc_check_break();
 
 	ud = cc_get_ud();
-	dir = cc_dir_from_list(ud, dirp);
+	dir = cc_dir_from_list((STRPTR)"closedir", ud, dirp);
 	if (dir == (cc_DIR *)NULL)
 		return -1L;
 
@@ -196,7 +197,8 @@ LONG __ASM__ __SAVE_DS__ closedir(
 	{
 		/* Another thread closed it between the two locks. */
 		cc_set_errno(CC_EBADF);
-		cc_panic(20L);
+		cc_panic((STRPTR)"closedir", dirp,
+			(STRPTR)"not an open DIR *");
 		return -1L;
 	}
 

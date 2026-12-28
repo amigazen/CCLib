@@ -224,7 +224,8 @@ void __ASM__ __SAVE_DS__ remv_list(
 	if (((ULONG)l & 1UL) != 0UL || TypeOfMem((APTR)l) == 0UL)
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
+		cc_panic((STRPTR)"remv_list", (APTR)l,
+			(STRPTR)"this is not an address of memory");
 		return;
 	}
 	n = l->first;

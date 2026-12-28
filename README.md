@@ -50,9 +50,15 @@ automatically freed on normal and abnormal exits. `malloc` uses an exec memory p
 list before any call to the underlying Amiga native libraries. `NULL` and other sentinels set `errno` without 
 aborting while forged or stale handles will panic. Closed objects are poisoned so use after free errors can be 
 trapped
+* **Checked heap:** every `malloc` block carries a header and guard bytes that are verified before it is freed or
+resized, freed blocks are filled with a pattern and held back so double frees and late writes are noticed, and
+string, memory and I/O functions refuse to write past the end of a block they are given the start of
+* **Stack overflow check:** a mark at the end of the stack is checked by I/O and heap functions
+* **Leak report and failure tests:** `SetEnv CCLIB leaks` lists the blocks a program did not free and where they
+were allocated; `malloc=n` and `open=n` make the n-th allocation or open fail, to test error handling
 * **Safe 'panic' handling:** If a library function is called with a forged or stale `FILE*`, fd, `DIR*` or 
-`malloc` pointer, or tries to double-free, the runtime will 'panic' rather than crash: it prints a stacktrace, 
-then aborts safely and cleans up resources
+`malloc` pointer, tries to double-free, or overruns a heap block, the runtime will 'panic' rather than crash: it
+prints the function, the reason and a stacktrace, then aborts safely and cleans up resources
 * **Amiga native POSIX threads implementation:** A separate static link library `ccpthread.lib` implements a 
 substantial subset of the libpthread API, natively on top of Amiga's Exec kernel Task and Semaphore objects
 * **Fully Amiga native:** Encapsulates the Amiga's own exec, dos, locale and utility library functions where 
@@ -205,20 +211,42 @@ that impact is a fair trade off against more reliable, harder to crash programs,
 ## What is a 'panic'?
 
 A panic is a controlled abort on error. When CCLib detects an error that would otherwise crash the machine or 
-corrupt AmigaOS — such as a forged or stale `FILE*`, file descriptor or `DIR*`, a double-free, or a pointer 
-that does not point at readable memory — it refuses to pass that address to dos.library or exec. Instead it 
-prints a message, dumps a stacktrace if the executable has HUNK debug information, then runs the same cleanup 
-path as a normal `exit` i.e `atexit` handlers, followed by `ClearSTDIO`, which frees every resource the 
-session still owns.
+corrupt AmigaOS — such as a forged or stale `FILE*`, file descriptor or `DIR*`, a double-free, a heap block
+that was written past its end, a stack overflow, or a pointer that does not point at readable memory — it
+refuses to pass that address to dos.library or exec. Instead it prints a message with the function, the reason
+and the pointer (in a requester if the program was started from Workbench), dumps a stacktrace if the
+executable has HUNK debug information, then runs the same cleanup path as a normal `exit` i.e `atexit`
+handlers, followed by `ClearSTDIO`, which frees every resource the session still owns.
 
 A panic is not a Guru Meditation and not an Enforcer hit. Those fire after the damage is already done. A panic 
 is the library deciding the program is no longer safe to continue, and leaving the system in a known state.
+
+```
+CClib: panic in strcpy(): 9 bytes needed, but the block has 8 ($0803A2C8)
+```
+
+Not everything can be caught: overruns of arrays on the stack or in static memory, and writes through a pointer
+into the middle of a heap block, are only noticed if they damage something that is checked later. CPU exceptions
+such as an illegal instruction still go to the system.
 
 Ordinary failures — `fopen` on a missing file, `free(NULL)`, a `NULL` `FILE*` - are not panics. They set 
 `errno` and return, as ISO C requires.
 
 Programs that do not use the CCLib CRT should install their own abort hook with `SetAbortFunc` so a panic 
 can still clean up the session's resources.
+
+## How do I find memory leaks and test error handling?
+
+Set the `CCLIB` variable before starting the program. `SetEnv` applies it to every CCLib program, `Set` only to
+the programs started from that Shell. Several settings can be combined, separated by spaces or commas:
+
+* `leaks` - when the program ends, list the heap blocks it did not free, with the place where each was
+allocated, and any blocks that were written past their end or written to after being freed
+* `malloc=n` - make the n-th memory allocation fail once
+* `open=n` - make the n-th file open fail once
+
+For example: `Set CCLIB "leaks malloc=12"`. The place of an allocation is shown with its source line if the
+program was built with debug information.
 
 ## What is the CCLib's connection to the original cclib.library found on Aminet?
 

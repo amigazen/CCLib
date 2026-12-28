@@ -424,4 +424,11 @@ u_long CheckBreak() ()
 void SignalBreak(u_long mask) (d0)
 long SetPanicMode(long mode) (d0)
 long GetPanicMode() ()
+*
+* Memory (array with overflow check, formatted text in a new block)
+==public
+void * reallocarray(void * ptr, size_t nelem, size_t elsize) (a0,d0,d1)
+int vasprintf(char ** strp, const char * format, va_list args) (a0,a1,a2)
+==varargs
+int asprintf(char ** strp, const char * format, ...) (a0,a1,a2)
 ==end

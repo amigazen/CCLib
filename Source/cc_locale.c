@@ -601,7 +601,7 @@ STRPTR __ASM__ __SAVE_DS__ setlocale(
 	/* Query: return last successful name. */
 	if (name == (STRPTR)NULL)
 		return (STRPTR)ud->locale_name;
-	if (!cc_str_mapped(name))
+	if (!cc_str_arg((STRPTR)"setlocale", name))
 		return (STRPTR)NULL;
 
 	if (cc_locale_name_is_C(name))
@@ -685,7 +685,7 @@ LONG __ASM__ __SAVE_DS__ strcoll(
 	__REG__(a0, STRPTR s1),
 	__REG__(a1, STRPTR s2))
 {
-	if (!cc_str_arg(s1) || !cc_str_arg(s2))
+	if (!cc_str_arg((STRPTR)"strcoll", s1) || !cc_str_arg((STRPTR)"strcoll", s2))
 		return 0L;
 	return cc_strcoll(cc_get_ud(), s1, s2);
 }
@@ -743,19 +743,20 @@ ULONG __ASM__ __SAVE_DS__ strxfrm(
 	STRPTR key;
 	ULONG size;
 	ULONG len;
+	LONG got;
 	ULONG pos;
 	ULONG i;
 	UBYTE ch;
 
-	if (!cc_str_arg(src) || (n > 0UL && dest != (STRPTR)NULL
-	    && !cc_buf_mapped((APTR)dest, n)))
+	got = cc_str_len((STRPTR)"strxfrm", src);
+	if (got < 0L)
+		return 0UL;
+	len = (ULONG)got;
+	if ((n > 0UL && dest != (STRPTR)NULL
+	    && !cc_buf_mapped((STRPTR)"strxfrm", (APTR)dest, n)))
 		return 0UL;
 	if (dest == (STRPTR)NULL)
 		n = 0UL;
-
-	len = 0UL;
-	while (src[len] != '\0')
-		len++;
 
 	pos = 0UL;
 	loc = cc_collate_locale(cc_get_ud());

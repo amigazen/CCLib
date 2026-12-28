@@ -1614,6 +1614,30 @@ cc_trace_dump(void)
 	cc_dumping = 0;
 }
 
+/*
+ * Print where a code address of this program is.  The library calls this
+ * for the place that allocated a block, in a panic or in the leak report.
+ */
+void __stdargs __saveds
+cc_trace_addr(APTR pc)
+{
+	cc_trace_fr fr;
+	char hex[12];
+
+	if (cc_nseg == 0UL)
+		cc_trace_snapshot();
+	if (cc_trace_fill((ULONG)pc, &fr))
+	{
+		cc_trace_print_where(&fr);
+		return;
+	}
+	/* Not in this load file, for example in another library. */
+	cc_trace_hex8((ULONG)pc, hex);
+	cc_trace_msg((STRPTR)"$");
+	cc_trace_msg((STRPTR)hex);
+	cc_trace_msg((STRPTR)"\n");
+}
+
 void
 cc_trace_clear(void)
 {

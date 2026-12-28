@@ -48,7 +48,7 @@ LONG __ASM__ __SAVE_DS__ mblen(
 		return 0L;
 	if (n == 0UL)
 		return -1L;
-	if (!cc_buf_mapped((APTR)s, 1UL))
+	if (!cc_buf_mapped((STRPTR)"mblen", (APTR)s, 1UL))
 		return -1L;
 	if (*s == '\0')
 		return 0L;
@@ -66,9 +66,9 @@ LONG __ASM__ __SAVE_DS__ mbtowc(
 		return 0L;
 	if (n == 0UL)
 		return -1L;
-	if (!cc_buf_mapped((APTR)s, 1UL))
+	if (!cc_buf_mapped((STRPTR)"mbtowc", (APTR)s, 1UL))
 		return -1L;
-	if (pwc != (APTR)NULL && !cc_buf_mapped(pwc, sizeof(ULONG)))
+	if (pwc != (APTR)NULL && !cc_buf_mapped((STRPTR)"mbtowc", pwc, sizeof(ULONG)))
 		return -1L;
 
 	ch = (UBYTE)*s;
@@ -91,7 +91,7 @@ LONG __ASM__ __SAVE_DS__ wctomb(
 	/* Null s: encoding is not state-dependent. */
 	if (s == (STRPTR)NULL)
 		return 0L;
-	if (!cc_buf_mapped((APTR)s, 1UL))
+	if (!cc_buf_mapped((STRPTR)"wctomb", (APTR)s, 1UL))
 		return -1L;
 
 	if (!cc_wchar_byte_ok(wc))
@@ -118,10 +118,10 @@ ULONG __ASM__ __SAVE_DS__ mbstowcs(
 		cc_set_errno(CC_EINVAL);
 		return 0UL;
 	}
-	if (!cc_str_mapped(s))
+	if (!cc_str_arg((STRPTR)"mbstowcs", s))
 		return 0UL;
 	if (pwcs != (APTR)NULL && n > 0UL
-	    && !cc_buf_mapped(pwcs, n * sizeof(ULONG)))
+	    && !cc_buf_mapped((STRPTR)"mbstowcs", pwcs, n * sizeof(ULONG)))
 		return 0UL;
 
 	dst = (ULONG *)pwcs;
@@ -162,14 +162,22 @@ ULONG __ASM__ __SAVE_DS__ mbstowcs(
  * limit.  Looks once per 4 KB page.
  */
 static LONG
-cc_wcs_mapped(ULONG *s, ULONG max)
+cc_wcs_mapped(STRPTR fn, ULONG *s, ULONG max)
 {
 	ULONG i;
+	ULONG room;
 
+	/* A block without a 0 at its end is reported by the check below. */
+	room = cc_block_room((APTR)s);
+	if (room < CC_ROOM_FREED)
+		room /= sizeof(ULONG);
 	for (i = 0UL; i < max; i++)
 	{
+		if (i == room)
+			return cc_buf_mapped(fn, (APTR)s,
+				(i + 1UL) * sizeof(ULONG));
 		if ((i == 0UL || ((ULONG)(s + i) & 4095UL) < sizeof(ULONG))
-		    && !cc_buf_mapped((APTR)(s + i), sizeof(ULONG)))
+		    && !cc_buf_mapped(fn, (APTR)(s + i), sizeof(ULONG)))
 			return 0L;
 		if (s[i] == 0UL)
 			break;
@@ -192,10 +200,10 @@ ULONG __ASM__ __SAVE_DS__ wcstombs(
 		cc_set_errno(CC_EINVAL);
 		return 0UL;
 	}
-	if (!cc_wcs_mapped((ULONG *)pwcs,
+	if (!cc_wcs_mapped((STRPTR)"wcstombs", (ULONG *)pwcs,
 	    s == (STRPTR)NULL ? 0x3FFFFFFFUL : n))
 		return 0UL;
-	if (s != (STRPTR)NULL && n > 0UL && !cc_buf_mapped((APTR)s, n))
+	if (s != (STRPTR)NULL && n > 0UL && !cc_buf_mapped((STRPTR)"wcstombs", (APTR)s, n))
 		return (ULONG)-1L;
 
 	src = (ULONG *)pwcs;

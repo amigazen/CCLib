@@ -110,11 +110,11 @@ APTR FuncTab[] = {
 	(APTR)_fre,
 	(APTR)_freall,
 	(APTR)sbrk,
-	(APTR)heap_alloc,
+	(APTR)cc_lvo_heap_alloc,
 	(APTR)heap_free,
-	(APTR)malloc,
-	(APTR)calloc,
-	(APTR)realloc,
+	(APTR)cc_lvo_malloc,
+	(APTR)cc_lvo_calloc,
+	(APTR)cc_lvo_realloc,
 	(APTR)free,
 	(APTR)be_free,
 	(APTR)malloc_size,
@@ -204,8 +204,8 @@ APTR FuncTab[] = {
 	(APTR)memmove,
 	(APTR)memmem,
 	(APTR)strncasecmp,
-	(APTR)strdup,
-	(APTR)strndup,
+	(APTR)cc_lvo_strdup,
+	(APTR)cc_lvo_strndup,
 	(APTR)strnlen,
 	(APTR)stpcpy,
 	(APTR)stpncpy,
@@ -290,6 +290,8 @@ APTR FuncTab[] = {
 	(APTR)SignalBreak,
 	(APTR)SetPanicMode,
 	(APTR)GetPanicMode,
+	(APTR)cc_lvo_reallocarray,
+	(APTR)cc_lvo_vasprintf,
 	(APTR)((LONG)-1)
 };
 
@@ -387,6 +389,7 @@ FreeLib(struct Library *lib)
 {
 	/* Opened on demand by wb_parse and setlocale, kept until now. */
 	cc_locale_close_lib();
+	cc_util_close_libs();
 	if (IconBase != NULL)
 	{
 		CloseLibrary(IconBase);

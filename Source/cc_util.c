@@ -12,15 +12,20 @@
 #include <dos/dos.h>
 #include <dos/dosasl.h>
 #include <libraries/configvars.h>
+#include <intuition/intuition.h>
 
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/expansion.h>
+#include <proto/intuition.h>
 
 #include "private/cc_internal.h"
 #include "cclib_funcs.h"
 
 extern struct ExpansionBase *ExpansionBase; /* StartUp.c */
+
+/* Opened by the first panic requester and kept until expunge. */
+struct IntuitionBase *IntuitionBase;
 
 /* ctype bit flags - must match archive ctype.h macros (type[(X)+1] & mask) */
 #define CC_U 0x01 /* upper */
@@ -75,6 +80,12 @@ UBYTE cc_ctype_tab[257] = {
 /* Every live session, newest first.  Changed and walked under Forbid(). */
 static cc_task_UserData *cc_sessions;
 
+/*
+ * The session found last.  If tc_UserData is this address it needs no
+ * further check: it is on the list above, so the memory is there.
+ */
+static cc_task_UserData *cc_last_ud;
+
 void
 cc_session_add(cc_task_UserData *ud)
 {
@@ -90,6 +101,8 @@ cc_session_remove(cc_task_UserData *ud)
 	cc_task_UserData **pp;
 
 	Forbid();
+	if (cc_last_ud == ud)
+		cc_last_ud = (cc_task_UserData *)NULL;
 	pp = &cc_sessions;
 	while (*pp != (cc_task_UserData *)NULL)
 	{
@@ -125,8 +138,14 @@ cc_get_ud(void)
 		return (cc_task_UserData *)NULL;
 
 	ud = (cc_task_UserData *)t->tc_UserData;
-	if (cc_ud_valid((APTR)ud) && ud->parent == t)
+	if (ud != (cc_task_UserData *)NULL && ud == cc_last_ud
+	    && ud->parent == t)
 		return ud;
+	if (cc_ud_valid((APTR)ud) && ud->parent == t)
+	{
+		cc_last_ud = ud;
+		return ud;
+	}
 
 	/*
 	 * The application is using tc_UserData itself, or this task has no
@@ -215,6 +234,8 @@ cc_poll_break(void)
 void
 cc_check_break(void)
 {
+	/* Every function that does I/O comes by here, with no lock held. */
+	cc_stack_check(cc_get_ud());
 	(void)cc_poll_break();
 }
 
@@ -348,21 +369,188 @@ cc_fmt_long(LONG v, char *buf)
 	buf[j] = '\0';
 }
 
+/* The running task if it may call dos.library, otherwise NULL. */
+static struct Process *
+cc_this_process(void)
+{
+	struct Task *t;
+
+	t = FindTask((STRPTR)NULL);
+	if (DOSBase == (struct DosLibrary *)NULL || t == (struct Task *)NULL
+	    || t->tc_Node.ln_Type != NT_PROCESS)
+		return (struct Process *)NULL;
+	return (struct Process *)t;
+}
+
 /* Raw console write - stdio may already be corrupt during panic. */
-static void
-cc_panic_msg(STRPTR msg)
+void
+cc_say(STRPTR text)
 {
 	BPTR out;
 	LONG n;
 
-	if (DOSBase == (struct DosLibrary *)NULL || msg == (STRPTR)NULL)
+	if (cc_this_process() == (struct Process *)NULL
+	    || text == (STRPTR)NULL)
 		return;
 	n = 0L;
-	while (msg[n] != '\0')
+	while (text[n] != '\0')
 		n++;
 	out = Output();
 	if (out != (BPTR)NULL)
-		(void)Write(out, msg, n);
+		(void)Write(out, text, n);
+}
+
+void
+cc_say_num(ULONG v)
+{
+	char buf[12];
+
+	cc_fmt_long((LONG)v, buf);
+	cc_say((STRPTR)buf);
+}
+
+/* $ and eight digits; buf holds at least 10 bytes. */
+static void
+cc_fmt_hex(ULONG v, char *buf)
+{
+	LONG i;
+	ULONG d;
+
+	buf[0] = '$';
+	for (i = 8L; i > 0L; i--)
+	{
+		d = v & 15UL;
+		buf[i] = (char)(d < 10UL ? '0' + d : 'A' + d - 10UL);
+		v >>= 4;
+	}
+	buf[9] = '\0';
+}
+
+void
+cc_say_hex(ULONG v)
+{
+	char buf[12];
+
+	cc_fmt_hex(v, buf);
+	cc_say((STRPTR)buf);
+}
+
+/* Append to a text of at most CC_TEXT_MAX bytes; returns its new length. */
+#define CC_TEXT_MAX 160L
+
+static LONG
+cc_text_add(char *buf, LONG n, STRPTR s)
+{
+	while (*s != '\0' && n < CC_TEXT_MAX - 1L)
+	{
+		buf[n] = (char)*s;
+		n++;
+		s++;
+	}
+	buf[n] = '\0';
+	return n;
+}
+
+void
+cc_util_close_libs(void)
+{
+	if (IntuitionBase != (struct IntuitionBase *)NULL)
+	{
+		CloseLibrary((struct Library *)IntuitionBase);
+		IntuitionBase = (struct IntuitionBase *)NULL;
+	}
+}
+
+/*
+ * Tell the user of a Workbench program why it ends: its console, if it has
+ * one, closes together with it.  Respects pr_WindowPtr -1, the usual way of
+ * saying that nobody is there to answer a requester.
+ */
+static void
+cc_panic_requester(STRPTR text)
+{
+	struct Process *pr;
+	struct Library *lib;
+	struct EasyStruct es;
+	APTR args[2];
+
+	pr = cc_this_process();
+	if (pr == (struct Process *)NULL || pr->pr_WindowPtr == (APTR)-1L)
+		return;
+
+	if (IntuitionBase == (struct IntuitionBase *)NULL)
+	{
+		lib = OpenLibrary((STRPTR)"intuition.library", 36L);
+		if (lib == (struct Library *)NULL)
+			return;
+		Forbid();
+		if (IntuitionBase == (struct IntuitionBase *)NULL)
+		{
+			IntuitionBase = (struct IntuitionBase *)lib;
+			lib = (struct Library *)NULL;
+		}
+		Permit();
+		if (lib != (struct Library *)NULL)
+			CloseLibrary(lib);
+	}
+
+	args[0] = (APTR)pr->pr_Task.tc_Node.ln_Name;
+	if (args[0] == (APTR)NULL)
+		args[0] = (APTR)"?";
+	args[1] = (APTR)text;
+	es.es_StructSize = sizeof(struct EasyStruct);
+	es.es_Flags = 0UL;
+	es.es_Title = (UBYTE *)"Program error";
+	es.es_TextFormat = (UBYTE *)"%s\n\n%s";
+	es.es_GadgetFormat = (UBYTE *)"End program";
+	(void)EasyRequestArgs((struct Window *)NULL, &es, (ULONG *)NULL,
+		(APTR)args);
+}
+
+/*
+ * Header of the block that starts at p, alive or held back, or NULL.  Most
+ * pointers are not heap blocks; for those this costs one comparison.
+ */
+static cc_MemBlk *
+cc_blk_at(APTR p)
+{
+	cc_task_UserData *ud;
+	cc_MemBlk *blk;
+	ULONG kind;
+
+	if (((ULONG)p & 3UL) != 0UL || (ULONG)p < sizeof(cc_MemBlk))
+		return (cc_MemBlk *)NULL;
+	blk = ((cc_MemBlk *)p) - 1;
+	/* p itself is readable; memory begins and ends at page borders. */
+	if (((ULONG)p & 4095UL) < sizeof(cc_MemBlk)
+	    && TypeOfMem((APTR)blk) == 0UL)
+		return (cc_MemBlk *)NULL;
+	kind = blk->tag ^ (ULONG)blk;
+	if ((kind & ~CC_BLK_ID) != CC_BLK_LIVE
+	    && (kind & ~CC_BLK_ID) != CC_BLK_FREED)
+		return (cc_MemBlk *)NULL;
+	ud = cc_get_ud();
+	if (ud == (cc_task_UserData *)NULL
+	    || ud->root->tab == (cc_SessTab *)NULL
+	    || (kind & CC_BLK_ID) != ud->root->tab->heap_id)
+		return (cc_MemBlk *)NULL;
+	return blk;
+}
+
+ULONG
+cc_block_room(APTR p)
+{
+	cc_MemBlk *blk;
+
+	blk = cc_blk_at(p);
+	if (blk == (cc_MemBlk *)NULL)
+		return CC_ROOM_ANY;
+	if (((blk->tag ^ (ULONG)blk) & ~CC_BLK_ID) == CC_BLK_FREED)
+		return CC_ROOM_FREED;
+	/* An overwritten header is reported by free(), not guessed at here. */
+	if (blk->user > (ULONG)blk->size)
+		return CC_ROOM_ANY;
+	return blk->user;
 }
 
 /*
@@ -371,56 +559,75 @@ cc_panic_msg(STRPTR msg)
  * their own cleanup with atexit() - no separate library cleanup list.
  * If there is no hook, reap here and Exit so resources cannot leak.
  *
- * panicking is library-global: clear it before abort_func/Exit so a
- * shared library image is not left latched for the next client process.
- *
  * Status for the Shell: SetIoErr -> Result2 / WHY; Exit(code) -> RC.
  * Never SetVar("RC") / SetVar("Result2") while still inside RunCommand.
  */
 void
-cc_panic(LONG code)
+cc_panic(STRPTR fn, APTR p, STRPTR why)
 {
 	cc_task_UserData *ud;
 	cc_ABORT_FUNC hook;
-	char cbuf[12];
-	struct Task *me;
-	/* Per task: one thread's dump may sleep in Write() while another
-	 * task panics, and that is not a nested panic.
-	 */
-	static struct Task *panicking;
+	cc_MemBlk *blk;
+	struct Process *pr;
+	char text[CC_TEXT_MAX];
+	char num[12];
+	LONG n;
 
-	me = FindTask((STRPTR)NULL);
-	if (panicking == me)
-	{
-		/*
-		 * Nested panic: do not re-enter abort_func.  Clear the latch
-		 * before Exit so the shared library stays reusable.
-		 */
-		panicking = (struct Task *)NULL;
-		if (DOSBase != (struct DosLibrary *)NULL)
-		{
-			SetIoErr(ERROR_ACTION_NOT_KNOWN);
-			Exit(code);
-		}
-		return;
-	}
-	panicking = me;
-
-	/* Secondary result for WHY; primary RC comes from Exit(code). */
-	if (DOSBase != (struct DosLibrary *)NULL)
+	pr = cc_this_process();
+	/* Secondary result for WHY; primary RC comes from Exit(). */
+	if (pr != (struct Process *)NULL)
 		SetIoErr(ERROR_ACTION_NOT_KNOWN);
 
-	cc_panic_msg((STRPTR)"CClib: panic - invalid capability or programming error (code ");
-	cc_fmt_long(code, cbuf);
-	cc_panic_msg(cbuf);
-	cc_panic_msg((STRPTR)")\n");
-
 	ud = cc_get_ud();
+	if (ud != (cc_task_UserData *)NULL)
+	{
+		if (ud->in_panic)
+		{
+			/* Panic while reporting a panic: do not try again. */
+			ud->in_panic = 0;
+			if (pr != (struct Process *)NULL)
+				Exit(CC_PANIC_CODE);
+			return;
+		}
+		ud->in_panic = 1;
+	}
+
+	n = cc_text_add(text, 0L, (STRPTR)"CClib: panic");
+	if (fn != (STRPTR)NULL)
+	{
+		n = cc_text_add(text, n, (STRPTR)" in ");
+		n = cc_text_add(text, n, fn);
+		n = cc_text_add(text, n, (STRPTR)"()");
+	}
+	n = cc_text_add(text, n, (STRPTR)": ");
+	n = cc_text_add(text, n, why);
+	if (p != (APTR)NULL)
+	{
+		cc_fmt_hex((ULONG)p, num);
+		n = cc_text_add(text, n, (STRPTR)" (");
+		n = cc_text_add(text, n, (STRPTR)num);
+		n = cc_text_add(text, n, (STRPTR)")");
+	}
+	cc_say((STRPTR)text);
+	cc_say((STRPTR)"\n");
 
 	hook = (cc_ABORT_FUNC)NULL;
 	if (ud != (cc_task_UserData *)NULL)
 	{
 		hook = ud->abort_func;
+		/* For a heap block, the place that allocated it helps too. */
+		if (ud->root->trace_addr != (void __stdargs (*)(APTR))NULL
+		    && p != (APTR)NULL && cc_addr_readable(p))
+		{
+			blk = cc_blk_at(p);
+			if (blk != (cc_MemBlk *)NULL
+			    && blk->caller != (APTR)NULL
+			    && blk->caller != CC_BLK_OWN)
+			{
+				cc_say((STRPTR)"  the block was allocated by:\n    ");
+				(*ud->root->trace_addr)(blk->caller);
+			}
+		}
 		/* Stack dump is CRT-owned and must run even when abort_func
 		 * is a returning test hook (CCPanic).
 		 */
@@ -428,13 +635,21 @@ cc_panic(LONG code)
 			(*ud->trace_dump)();
 	}
 
+	/* A server that chose CC_PANIC_HOOK must not wait for a click. */
+	if (pr != (struct Process *)NULL
+	    && (ud == (cc_task_UserData *)NULL || ud->panic_mode != 1)
+	    && (Output() == (BPTR)NULL
+		|| (ud != (cc_task_UserData *)NULL
+		    && ud->root->wbmsg != (APTR)NULL)))
+		cc_panic_requester((STRPTR)text);
+
 	/* Drop latch before hook: production exit() never returns. */
-	if (panicking == me)
-		panicking = (struct Task *)NULL;
+	if (ud != (cc_task_UserData *)NULL)
+		ud->in_panic = 0;
 
 	if (hook != (cc_ABORT_FUNC)NULL)
 	{
-		(*hook)(code);
+		(*hook)(CC_PANIC_CODE);
 		/* Production exit() does not return.  A test hook may return. */
 		return;
 	}
@@ -447,8 +662,69 @@ cc_panic(LONG code)
 		return;
 
 	ClearSTDIO();
-	if (DOSBase != (struct DosLibrary *)NULL)
-		Exit(code);
+	if (pr != (struct Process *)NULL)
+		Exit(CC_PANIC_CODE);
+}
+
+void
+cc_panic_room(STRPTR fn, APTR p, ULONG need, ULONG room)
+{
+	char text[80];
+	char num[12];
+	LONG n;
+
+	cc_fmt_long((LONG)need, num);
+	n = cc_text_add(text, 0L, (STRPTR)num);
+	n = cc_text_add(text, n, (STRPTR)" bytes needed, but the block has ");
+	cc_fmt_long((LONG)room, num);
+	(void)cc_text_add(text, n, (STRPTR)num);
+	cc_panic(fn, p, (STRPTR)text);
+}
+
+void
+cc_stack_mark(cc_task_UserData *ud, struct Task *task)
+{
+	ULONG *mark;
+	ULONG here;
+	ULONG low;
+	LONG i;
+
+	ud->stk_mark = (ULONG *)NULL;
+	low = ((ULONG)task->tc_SPLower + 3UL) & ~3UL;
+	here = (ULONG)&mark;
+	/* Only if this really is the stack we run on, with room to spare. */
+	if (low == 0UL || here < low + 512UL
+	    || here >= (ULONG)task->tc_SPUpper)
+		return;
+	mark = (ULONG *)low;
+	for (i = 0L; i < CC_STK_MARKS; i++)
+		mark[i] = CC_STK_MARK;
+	ud->stk_mark = mark;
+}
+
+void
+cc_stack_check(cc_task_UserData *ud)
+{
+	ULONG *mark;
+	LONG i;
+
+	if (ud == (cc_task_UserData *)NULL)
+		return;
+	mark = ud->stk_mark;
+	if (mark == (ULONG *)NULL)
+		return;
+	i = 0L;
+	while (i < CC_STK_MARKS && mark[i] == CC_STK_MARK)
+		i++;
+	if (i == CC_STK_MARKS)
+		return;
+	/* The program may have moved to another stack and freed this one. */
+	if (ud->parent->tc_SPLower != ud->sp_lower)
+		return;
+	/* Once is enough: the panic itself calls functions that check. */
+	ud->stk_mark = (ULONG *)NULL;
+	cc_panic((STRPTR)NULL, ud->sp_lower,
+		(STRPTR)"stack overflow, the program needs a larger stack");
 }
 
 LONG cc_get_errno(void)
@@ -528,7 +804,7 @@ cc_list_has_data(cc_list *list, APTR data)
 }
 
 cc_FILE *
-cc_file_enter(cc_task_UserData *ud, APTR stream)
+cc_file_enter(STRPTR fn, cc_task_UserData *ud, APTR stream)
 {
 	cc_task_UserData *root;
 	cc_FILE *fp;
@@ -566,7 +842,7 @@ cc_file_enter(cc_task_UserData *ud, APTR stream)
 	if (!ok)
 	{
 		cc_set_errno(CC_EBADF);
-		cc_panic(20L);
+		cc_panic(fn, stream, (STRPTR)"not an open FILE *");
 		return (cc_FILE *)NULL;
 	}
 	return fp;
@@ -585,7 +861,8 @@ cc_file_leave(cc_task_UserData *ud, cc_FILE *fp)
 	if (ud->late_panic)
 	{
 		ud->late_panic = 0;
-		cc_panic(20L);
+		cc_panic((STRPTR)NULL, (APTR)fp,
+			(STRPTR)"the descriptor of this FILE * was closed");
 	}
 }
 
@@ -595,7 +872,7 @@ cc_file_leave(cc_task_UserData *ud, cc_FILE *fp)
  * singly linked and rarely longer than the depth of a directory tree.
  */
 cc_DIR *
-cc_dir_from_list(cc_task_UserData *ud, APTR dirp)
+cc_dir_from_list(STRPTR fn, cc_task_UserData *ud, APTR dirp)
 {
 	cc_DIR *p;
 
@@ -619,37 +896,99 @@ cc_dir_from_list(cc_task_UserData *ud, APTR dirp)
 	if (p == (cc_DIR *)NULL)
 	{
 		cc_set_errno(CC_EBADF);
-		cc_panic(20L);
+		cc_panic(fn, dirp, (STRPTR)"not an open DIR *");
 	}
 	return p;
 }
 
-/*
- * malloc user pointer -> MemBlk if that arena is on the program's RAM list.
- * Layout: [cc_MemBlk][ULONG nbytes][user...].
- *
- * Constant time.  free() unlinks a block and clears its links before the
- * memory goes back to the pool, so a second free() of the same pointer
- * finds either NULL links with another block at the head, or pool
- * bookkeeping whose "previous" does not point back here.
- */
-cc_MemBlk *
-cc_blk_from_malloc_ptr(cc_task_UserData *ud, APTR ptr)
+void
+cc_blk_seal(cc_task_UserData *root, cc_MemBlk *blk)
 {
-	ULONG *hdr;
+	UBYTE *g;
+	ULONG n;
+
+	blk->tag = (ULONG)blk ^ (CC_BLK_LIVE | root->tab->heap_id);
+	g = ((UBYTE *)(blk + 1)) + blk->user;
+	n = (ULONG)blk->size - sizeof(cc_MemBlk) - blk->user;
+	if (n > CC_GUARD_MAX)
+		n = CC_GUARD_MAX;
+	while (n > 0UL)
+	{
+		*g++ = CC_GUARD_BYTE;
+		n--;
+	}
+}
+
+LONG
+cc_blk_check(cc_task_UserData *root, APTR ptr, cc_MemBlk **out)
+{
 	cc_MemBlk *blk;
+	cc_node *next;
+	UBYTE *g;
+	ULONG n;
+	LONG linked;
 
-	if (ud == (cc_task_UserData *)NULL || ptr == (APTR)NULL
-	    || ((ULONG)ptr & 3UL) != 0UL)
-		return (cc_MemBlk *)NULL;
+	*out = (cc_MemBlk *)NULL;
+	if (((ULONG)ptr & 3UL) != 0UL || (ULONG)ptr < sizeof(cc_MemBlk))
+		return CC_BLK_UNKNOWN;
+	blk = ((cc_MemBlk *)ptr) - 1;
+	if (TypeOfMem((APTR)blk) == 0UL || TypeOfMem(ptr) == 0UL)
+		return CC_BLK_UNKNOWN;
+	if (blk->tag == ((ULONG)blk ^ (CC_BLK_FREED | root->tab->heap_id)))
+		return CC_BLK_STALE;
 
-	hdr = ((ULONG *)ptr) - 1;
-	blk = ((cc_MemBlk *)hdr) - 1;
-	if (TypeOfMem((APTR)blk) == 0UL || TypeOfMem((APTR)hdr) == 0UL)
-		return (cc_MemBlk *)NULL;
-	if (!cc_node_linked(&ud->root->RAM, &blk->n))
-		return (cc_MemBlk *)NULL;
-	return blk;
+	/* Both neighbours must agree before anything is unlinked. */
+	linked = cc_node_linked(&root->RAM, &blk->n);
+	if (linked)
+	{
+		next = blk->n.next;
+		if (next == (cc_node *)NULL)
+			linked = (LONG)(root->RAM.last == &blk->n);
+		else if (((ULONG)next & 1UL) != 0UL
+		    || TypeOfMem((APTR)next) == 0UL)
+			linked = 0L;
+		else
+			linked = (LONG)(next->prev == &blk->n);
+	}
+
+	if (blk->tag != ((ULONG)blk ^ (CC_BLK_LIVE | root->tab->heap_id)))
+		return linked ? CC_BLK_DAMAGED : CC_BLK_UNKNOWN;
+	n = (ULONG)blk->size - sizeof(cc_MemBlk);
+	if (!linked || (ULONG)blk->size < sizeof(cc_MemBlk) + CC_GUARD_MIN
+	    || blk->user > n - CC_GUARD_MIN)
+		return CC_BLK_DAMAGED;
+
+	g = ((UBYTE *)(blk + 1)) + blk->user;
+	n -= blk->user;
+	if (n > CC_GUARD_MAX)
+		n = CC_GUARD_MAX;
+	while (n > 0UL)
+	{
+		if (*g != CC_GUARD_BYTE)
+			return CC_BLK_OVERRUN;
+		g++;
+		n--;
+	}
+	*out = blk;
+	return CC_BLK_OK;
+}
+
+void
+cc_blk_report(STRPTR fn, APTR ptr, LONG state)
+{
+	STRPTR why;
+
+	if (state == CC_BLK_OK)
+		return;
+	why = (STRPTR)"not a block from malloc(), or freed before";
+	if (state == CC_BLK_STALE)
+		why = (STRPTR)"this block has already been freed";
+	else if (state == CC_BLK_DAMAGED)
+		why = (STRPTR)"the heap is damaged at this block";
+	else if (state == CC_BLK_OVERRUN)
+		why = (STRPTR)"the program wrote past the end of this block";
+	cc_set_errno(CC_EINVAL);
+	cc_panic(fn, ptr, why);
 }
 
 LONG
@@ -723,39 +1062,74 @@ cc_str_measure(STRPTR s, ULONG max)
 	return (LONG)n;
 }
 
-static LONG
-cc_str_check(STRPTR s, ULONG max)
+LONG
+cc_str_probe(STRPTR s, ULONG max, STRPTR *why)
 {
+	ULONG room;
+	LONG n;
+
+	room = CC_ROOM_ANY;
+	*why = (STRPTR)"this is not an address of memory";
+	if (!cc_addr_readable((APTR)s))
+		return max == 0UL ? 0L : -1L;
+	room = cc_block_room((APTR)s);
+	if (room == CC_ROOM_FREED)
+	{
+		*why = (STRPTR)"the string is in a block that was freed";
+		return -1L;
+	}
+	if (max == CC_STR_ALL && room != CC_ROOM_ANY)
+	{
+		n = cc_str_measure(s, room);
+		if (n == (LONG)room)
+		{
+			*why = (STRPTR)"the string has no end inside its block";
+			return -1L;
+		}
+		return n;
+	}
+	n = cc_str_measure(s, max);
+	if (n < 0L)
+		*why = (STRPTR)"the string runs out of memory";
+	return n;
+}
+
+LONG
+cc_strn_len(STRPTR fn, STRPTR s, ULONG n)
+{
+	STRPTR why;
+	LONG len;
+
 	if (s == (STRPTR)NULL)
 	{
 		cc_set_errno(CC_EINVAL);
-		return 0L;
+		return -1L;
 	}
-	if (cc_str_measure(s, max) < 0L)
+	len = cc_str_probe(s, n, &why);
+	if (len < 0L)
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
-		return 0L;
+		cc_panic(fn, (APTR)s, why);
 	}
-	return 1L;
+	return len;
 }
 
 LONG
-cc_str_mapped(STRPTR s)
+cc_str_len(STRPTR fn, STRPTR s)
 {
-	return cc_str_check(s, 0x7FFFFFFFUL);
+	return cc_strn_len(fn, s, CC_STR_ALL);
 }
 
 LONG
-cc_str_arg(STRPTR s)
+cc_str_arg(STRPTR fn, STRPTR s)
 {
-	return cc_str_check(s, 0x7FFFFFFFUL);
+	return (LONG)(cc_strn_len(fn, s, CC_STR_ALL) >= 0L);
 }
 
 LONG
-cc_strn_arg(STRPTR s, ULONG n)
+cc_strn_arg(STRPTR fn, STRPTR s, ULONG n)
 {
-	return cc_str_check(s, n);
+	return (LONG)(cc_strn_len(fn, s, n) >= 0L);
 }
 
 LONG
@@ -776,19 +1150,36 @@ cc_buf_ok(APTR p, ULONG n)
 }
 
 LONG
-cc_buf_mapped(APTR p, ULONG n)
+cc_buf_mapped(STRPTR fn, APTR p, ULONG n)
 {
+	ULONG room;
+
 	if (!cc_buf_ok(p, n))
 	{
 		cc_set_errno(CC_EINVAL);
-		cc_panic(20L);
+		cc_panic(fn, p, (STRPTR)"this is not an address of memory");
+		return 0L;
+	}
+	room = cc_block_room(p);
+	if (room == CC_ROOM_ANY)
+		return 1L;
+	if (room == CC_ROOM_FREED)
+	{
+		cc_set_errno(CC_EINVAL);
+		cc_panic(fn, p, (STRPTR)"this block has been freed");
+		return 0L;
+	}
+	if (n > room)
+	{
+		cc_set_errno(CC_EINVAL);
+		cc_panic_room(fn, p, n, room);
 		return 0L;
 	}
 	return 1L;
 }
 
 LONG
-cc_buf_arg(APTR p, ULONG n)
+cc_buf_arg(STRPTR fn, APTR p, ULONG n)
 {
 	if (n == 0UL)
 		return 1L;
@@ -797,5 +1188,5 @@ cc_buf_arg(APTR p, ULONG n)
 		cc_set_errno(CC_EINVAL);
 		return 0L;
 	}
-	return cc_buf_mapped(p, n);
+	return cc_buf_mapped(fn, p, n);
 }

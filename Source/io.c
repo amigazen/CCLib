@@ -115,9 +115,12 @@ cc_fd_slot(cc_task_UserData *root, LONG fd)
 	return slot;
 }
 
-/* No lock held.  Report a descriptor that did not resolve. */
+/*
+ * No lock held.  Report a descriptor that did not resolve.  fn NULL: the
+ * caller owns a stream, so the panic comes later, from cc_file_leave().
+ */
 static void
-cc_fd_bad(cc_task_UserData *ud, LONG fd, LONG quiet)
+cc_fd_bad(cc_task_UserData *ud, LONG fd, STRPTR fn)
 {
 	cc_set_errno(CC_EBADF);
 	/*
@@ -126,10 +129,13 @@ cc_fd_bad(cc_task_UserData *ud, LONG fd, LONG quiet)
 	 */
 	if (fd == -1L || (fd >= 0L && fd < CC_FD_FIRST_FREE))
 		return;
-	if (quiet)
+	if (fn == (STRPTR)NULL)
+	{
 		ud->late_panic = 1;
-	else
-		cc_panic(20L);
+		return;
+	}
+	cc_panic(fn, (APTR)NULL,
+		(STRPTR)"this number is not an open descriptor");
 }
 
 /*
@@ -163,7 +169,7 @@ cc_fd_destroy(cc_FileDesc *desc)
 }
 
 cc_FileDesc *
-cc_fd_enter(cc_task_UserData *ud, LONG fd, LONG quiet)
+cc_fd_enter(cc_task_UserData *ud, LONG fd, STRPTR fn)
 {
 	cc_FdSlot *slot;
 	cc_FileDesc *desc;
@@ -180,7 +186,7 @@ cc_fd_enter(cc_task_UserData *ud, LONG fd, LONG quiet)
 	}
 	cc_unlock(ud);
 	if (desc == (cc_FileDesc *)NULL)
-		cc_fd_bad(ud, fd, quiet);
+		cc_fd_bad(ud, fd, fn);
 	return desc;
 }
 
@@ -207,6 +213,22 @@ cc_open_fd(cc_task_UserData *ud, STRPTR name, ULONG flags, LONG want)
 	BPTR lock;
 	LONG err;
 	LONG fd;
+	LONG fail;
+
+	/* CCLIB=open=n: does the program notice that a file is missing? */
+	fail = 0L;
+	cc_lock(ud);
+	if (ud->root->tab->fail_open > 0L)
+	{
+		ud->root->tab->fail_open--;
+		fail = (LONG)(ud->root->tab->fail_open == 0L);
+	}
+	cc_unlock(ud);
+	if (fail)
+	{
+		cc_fail_io(ERROR_OBJECT_NOT_FOUND);
+		return -1L;
+	}
 
 	/* O_EXCL with O_CREAT: fail if the object already exists */
 	if ((flags & CC_O_CREAT) && (flags & CC_O_EXCL))
@@ -270,7 +292,7 @@ cc_open_fd(cc_task_UserData *ud, STRPTR name, ULONG flags, LONG want)
 }
 
 LONG
-cc_close_fd(cc_task_UserData *ud, LONG fd, LONG quiet)
+cc_close_fd(cc_task_UserData *ud, LONG fd, STRPTR fn)
 {
 	cc_FdSlot *slot;
 	cc_FileDesc *desc;
@@ -293,7 +315,7 @@ cc_close_fd(cc_task_UserData *ud, LONG fd, LONG quiet)
 	cc_unlock(ud);
 	if (desc == (cc_FileDesc *)NULL)
 	{
-		cc_fd_bad(ud, fd, quiet);
+		cc_fd_bad(ud, fd, fn);
 		return -1L;
 	}
 	if (dead)
@@ -302,13 +324,13 @@ cc_close_fd(cc_task_UserData *ud, LONG fd, LONG quiet)
 }
 
 LONG
-cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet)
+cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, STRPTR fn)
 {
 	cc_FileDesc *desc;
 	LONG n;
 	LONG err;
 
-	desc = cc_fd_enter(ud, fd, quiet);
+	desc = cc_fd_enter(ud, fd, fn);
 	if (desc == (cc_FileDesc *)NULL)
 		return -1L;
 	n = Read(desc->fh, buf, len);
@@ -323,14 +345,14 @@ cc_read_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet)
 }
 
 LONG
-cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet)
+cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, STRPTR fn)
 {
 	cc_FileDesc *desc;
 	LONG n;
 	LONG err;
 	LONG append;
 
-	desc = cc_fd_enter(ud, fd, quiet);
+	desc = cc_fd_enter(ud, fd, fn);
 	if (desc == (cc_FileDesc *)NULL)
 		return -1L;
 
@@ -366,7 +388,7 @@ cc_write_fd(cc_task_UserData *ud, LONG fd, APTR buf, LONG len, LONG quiet)
 
 LONG
 cc_seek_fd(cc_task_UserData *ud, LONG fd, LONG offset, ULONG whence,
-	LONG quiet)
+	STRPTR fn)
 {
 	cc_FileDesc *desc;
 	LONG mode;
@@ -385,7 +407,7 @@ cc_seek_fd(cc_task_UserData *ud, LONG fd, LONG offset, ULONG whence,
 		return -1L;
 	}
 
-	desc = cc_fd_enter(ud, fd, quiet);
+	desc = cc_fd_enter(ud, fd, fn);
 	if (desc == (cc_FileDesc *)NULL)
 		return -1L;
 
@@ -415,12 +437,12 @@ cc_seek_fd(cc_task_UserData *ud, LONG fd, LONG offset, ULONG whence,
 }
 
 LONG
-cc_isatty_fd(cc_task_UserData *ud, LONG fd, LONG quiet)
+cc_isatty_fd(cc_task_UserData *ud, LONG fd, STRPTR fn)
 {
 	cc_FileDesc *desc;
 	LONG tty;
 
-	desc = cc_fd_enter(ud, fd, quiet);
+	desc = cc_fd_enter(ud, fd, fn);
 	if (desc == (cc_FileDesc *)NULL)
 		return 0L;
 	/*
@@ -478,7 +500,7 @@ LONG __ASM__ __SAVE_DS__ close(
 	ud = cc_get_ud();
 	if (ud == (cc_task_UserData *)NULL)
 		return -1L;
-	return cc_close_fd(ud, fd, 0L);
+	return cc_close_fd(ud, fd, (STRPTR)"close");
 }
 
 LONG __ASM__ __SAVE_DS__ remove(
@@ -536,7 +558,9 @@ LONG __ASM__ __SAVE_DS__ read(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
-	return cc_read_fd(cc_get_ud(), fd, buf, len, 0L);
+	if (!cc_buf_arg((STRPTR)"read", buf, (ULONG)len))
+		return -1L;
+	return cc_read_fd(cc_get_ud(), fd, buf, len, (STRPTR)"read");
 }
 
 LONG __ASM__ __SAVE_DS__ write(
@@ -551,7 +575,9 @@ LONG __ASM__ __SAVE_DS__ write(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
-	return cc_write_fd(cc_get_ud(), fd, buf, len, 0L);
+	if (!cc_buf_arg((STRPTR)"write", buf, (ULONG)len))
+		return -1L;
+	return cc_write_fd(cc_get_ud(), fd, buf, len, (STRPTR)"write");
 }
 
 LONG __ASM__ __SAVE_DS__ creat(
@@ -568,14 +594,14 @@ LONG __ASM__ __SAVE_DS__ lseek(
 	__REG__(d2, ULONG whence))
 {
 	cc_check_break();
-	return cc_seek_fd(cc_get_ud(), fd, offset, whence, 0L);
+	return cc_seek_fd(cc_get_ud(), fd, offset, whence, (STRPTR)"lseek");
 }
 
 LONG __ASM__ __SAVE_DS__ isatty(
 	__REG__(d0, LONG fd))
 {
 	cc_check_break();
-	return cc_isatty_fd(cc_get_ud(), fd, 0L);
+	return cc_isatty_fd(cc_get_ud(), fd, (STRPTR)"isatty");
 }
 
 LONG __ASM__ __SAVE_DS__ access(
@@ -725,6 +751,8 @@ LONG __ASM__ __SAVE_DS__ stat(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
+	if (!cc_buf_arg((STRPTR)"stat", buf, sizeof(cc_stat)))
+		return -1L;
 	return cc_fill_stat(name, (cc_stat *)buf, 0L);
 }
 
@@ -738,6 +766,8 @@ LONG __ASM__ __SAVE_DS__ stat_(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
+	if (!cc_buf_arg((STRPTR)"stat_", buf, sizeof(cc_stat)))
+		return -1L;
 	return cc_fill_stat(name, (cc_stat *)buf, 1L);
 }
 
@@ -779,6 +809,9 @@ STRPTR __ASM__ __SAVE_DS__ getcwd(
 			free(out);
 		return (STRPTR)NULL;
 	}
+
+	if (!cc_buf_arg((STRPTR)"getcwd", (APTR)out, (ULONG)size))
+		return (STRPTR)NULL;
 
 	pr = (struct Process *)FindTask((STRPTR)NULL);
 	lock = pr->pr_CurrentDir;
@@ -872,6 +905,8 @@ STRPTR __ASM__ __SAVE_DS__ realpath(
 	STRPTR out;
 	LONG alloced;
 	LONG err;
+	LONG size;
+	ULONG room;
 	cc_check_break();
 
 	if (path == (STRPTR)NULL)
@@ -892,6 +927,14 @@ STRPTR __ASM__ __SAVE_DS__ realpath(
 		}
 		alloced = 1;
 	}
+	else if (!cc_buf_arg((STRPTR)"realpath", (APTR)out, 1UL))
+		return (STRPTR)NULL;
+
+	/* A heap block may be smaller than PATH_MAX, if the name fits. */
+	size = CC_PATH_MAX;
+	room = cc_block_room((APTR)out);
+	if (room < (ULONG)size)
+		size = (LONG)room;
 
 	lock = Lock(path, ACCESS_READ);
 	if (lock == NULL)
@@ -902,13 +945,16 @@ STRPTR __ASM__ __SAVE_DS__ realpath(
 		return (STRPTR)NULL;
 	}
 
-	if (!NameFromLock(lock, out, CC_PATH_MAX))
+	if (!NameFromLock(lock, out, size))
 	{
 		err = IoErr();
 		UnLock(lock);
 		cc_fail_io(err);
 		if (alloced)
 			free(out);
+		else if (err == ERROR_LINE_TOO_LONG && size < CC_PATH_MAX)
+			cc_panic((STRPTR)"realpath", (APTR)out,
+				(STRPTR)"the name does not fit into this block");
 		return (STRPTR)NULL;
 	}
 	UnLock(lock);
@@ -1086,6 +1132,8 @@ LONG __ASM__ __SAVE_DS__ fstat(
 		return -1L;
 	}
 
+	if (!cc_buf_arg((STRPTR)"fstat", buf, sizeof(cc_stat)))
+		return -1L;
 	fib = (struct FileInfoBlock *)AllocMem(sizeof(struct FileInfoBlock), MEMF_CLEAR);
 	if (fib == (struct FileInfoBlock *)NULL)
 	{
@@ -1094,14 +1142,15 @@ LONG __ASM__ __SAVE_DS__ fstat(
 	}
 
 	ud = cc_get_ud();
-	desc = cc_fd_enter(ud, fd, 1L);
+	desc = cc_fd_enter(ud, fd, (STRPTR)NULL);
 	if (desc == (cc_FileDesc *)NULL)
 	{
 		FreeMem(fib, sizeof(struct FileInfoBlock));
 		if (ud != (cc_task_UserData *)NULL && ud->late_panic)
 		{
 			ud->late_panic = 0;
-			cc_panic(20L);
+			cc_panic((STRPTR)"fstat", (APTR)NULL,
+				(STRPTR)"this number is not an open descriptor");
 		}
 		return -1L;
 	}
@@ -1160,6 +1209,9 @@ LONG __ASM__ __SAVE_DS__ readlink(
 		cc_set_errno(CC_EINVAL);
 		return -1L;
 	}
+
+	if (!cc_buf_arg((STRPTR)"readlink", (APTR)buf, (ULONG)bufsiz))
+		return -1L;
 
 	dp = GetDeviceProc(path, (struct DevProc *)NULL);
 	if (dp == (struct DevProc *)NULL)

@@ -53,6 +53,7 @@ CCTEST_OBJS = \
 CCPANIC_OBJS = \
 	cctest_util.o \
 	ccpanic_heap.o \
+	ccpanic_guard.o \
 	ccpanic_stdio.o \
 	ccpanic_io.o \
 	ccpanic_dir.o \
@@ -190,6 +191,9 @@ ccpanic.o: ccpanic.c cctest_util.h
 	Sc OBJNAME $@ $<
 
 ccpanic_heap.o: ccpanic_heap.c cctest_util.h
+	Sc OBJNAME $@ $<
+
+ccpanic_guard.o: ccpanic_guard.c cctest_util.h
 	Sc OBJNAME $@ $<
 
 ccpanic_stdio.o: ccpanic_stdio.c cctest_util.h
