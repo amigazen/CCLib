@@ -690,10 +690,14 @@ cc_stack_mark(cc_task_UserData *ud, struct Task *task)
 	LONG i;
 
 	ud->stk_mark = (ULONG *)NULL;
-	low = ((ULONG)task->tc_SPLower + 3UL) & ~3UL;
+	/*
+	 * Not the lowest longword: StackSwap() writes $BAD1BAD3 there each time
+	 * the task leaves this stack, and libraries do that on their own.
+	 */
+	low = (((ULONG)task->tc_SPLower + 3UL) & ~3UL) + sizeof(ULONG);
 	here = (ULONG)&mark;
 	/* Only if this really is the stack we run on, with room to spare. */
-	if (low == 0UL || here < low + 512UL
+	if (task->tc_SPLower == (APTR)NULL || here < low + 512UL
 	    || here >= (ULONG)task->tc_SPUpper)
 		return;
 	mark = (ULONG *)low;

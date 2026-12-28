@@ -307,8 +307,16 @@ ct_guard_stack(void)
 	low = (ULONG *)(((ULONG)task->tc_SPLower + 3UL) & ~3UL);
 	if (low == (ULONG *)NULL)
 		return;
-	low[0] = 0UL;
 	ct_install_panic_hook();
+	/* StackSwap() leaves this in the lowest longword; no overflow. */
+	low[0] = 0xBAD1BAD3UL;
+	(void)fflush((APTR)NULL);
+	ct_guard((STRPTR)"stack_swapped",
+		(STRPTR)"what StackSwap() writes at the end of the stack",
+		(STRPTR)"no overflow must be reported",
+		0L, ct_panic_hits == 0L);
+	ct_install_panic_hook();
+	low[1] = 0UL;
 	(void)fflush((APTR)NULL);
 	hits = ct_panic_hits;
 	(void)fflush((APTR)NULL);
